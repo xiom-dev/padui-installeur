@@ -1,0 +1,375 @@
+-- Read-only horizontal target distance; no target changes or gameplay actions.
+RyzomTargetDistance = RyzomTargetDistance or {}
+local D = RyzomTargetDistance
+local ROOT = "ui:interface:target"
+local NAME_DB = 'UI:VARIABLES:PADUI:TARGET_OF_TARGET:NAME'
+local words = {
+    de = {prefix='Ziel: ', empty='—', loading='…', unknown='HP nicht verfügbar'},
+    en = {prefix='Target: ', empty='—', loading='…', unknown='HP unavailable'},
+    fr = {prefix='Cible : ', empty='—', loading='…', unknown='PV indisponibles'}
+}
+local function db(path)
+    local ok,value=pcall(getDbProp,path)
+    return ok and tonumber(value) or nil
+end
+
+local function validSlot(value)
+    return value and value==math.floor(value) and value>=0 and value<255
+end
+local function cleanName(value)
+    return tostring(value or ''):gsub('@%b{}',''):gsub('%s*%(.*$',''):gsub('%$.*$',''):match('^%s*(.-)%s*$')
+end
+
+function D:targetHealth(target,name)
+    if target==nil then return nil end
+    if target==0 then
+        return math.max(0,math.min(1,(db('UI:VARIABLES:USER:HP_RATIO') or 0)/1024))
+    end
+    -- Prefer native team bars, including a legitimate zero-HP value.
+    if name~='' then
+        for index=0,7 do
+            local source=getUI('ui:interface:team_compact:content:name_source'..index)
+            if (db('SERVER:GROUP:'..index..':NAME') or 0)~=0 and source
+                and cleanName(source.hardtext):lower()==name:lower() then
+                return math.max(0,math.min(1,(db('UI:VARIABLES:BARS:TEAM:'..index..':HP') or 0)/127))
+            end
+        end
+    end
+    local packed=db('SERVER:Entities:E'..target..':P15')
+    -- A completely empty property may mean that no bars have been received.
+    if not packed or packed==0 then return nil end
+    local hp=packed%2048
+    return math.max(0,math.min(1,hp/1023))
+end
+
+function D:updateTargetOfTarget()
+    local now=nltime.getLocalTime()
+    if D.lastTargetTick and now>=D.lastTargetTick and now-D.lastTargetTick<200 then return end
+    D.lastTargetTick=now
+    local label=getUI(ROOT..':header_opened:target_of_target')
+    local source=getUI(ROOT..':header_opened:target_of_target_source')
+    if not label or not source then return end
+    local selected=db('UI:VARIABLES:TARGET:SLOT')
+    local target
+    if validSlot(selected) then
+        target=db('SERVER:Entities:E'..selected..':P7')
+    end
+    if not validSlot(target) then target=nil end
+    local nameId=target and (db('SERVER:Entities:E'..target..':P6') or 0) or 0
+    -- P4 is a visual property, not a reliable presence check for a loaded slot.
+    -- Use the received target reference and name instead of rejecting P4 == 0.
+    -- Clear old text before asking the native text_id view to resolve a new name.
+    if D.boundNameId~=nameId then
+        setDbProp(NAME_DB,nameId)
+        source.hardtext=''
+        D.boundNameId=nameId
+    end
+    local text=words[PadUI:language()] or words.en
+    local name=''
+    if target==0 then
+        if not isPlayerReady or isPlayerReady() then
+            name=cleanName(getPlayerName())
+        end
+    elseif target and nameId~=0 then name=cleanName(source.hardtext) end
+    local value=text.prefix..(name~='' and name or (target and nameId~=0 and text.loading or text.empty))
+    if label.hardtext~=value then label.hardtext=value end
+    local health=D:targetHealth(target,name)
+    local bar=getUI(ROOT..':header_opened:target_of_target_hp')
+    local percent=getUI(ROOT..':header_opened:target_of_target_percent')
+    local width=health and math.floor((D.fullCible or 160)*health+0.5) or 0
+    if bar and bar.w~=width then bar.w=width;bar:invalidateCoords() end
+    local hpText=health and (tostring(math.floor(health*100+0.5))..'%') or '--'
+    if percent and percent.hardtext~=hpText then percent.hardtext=hpText end
+    local tip=getUI(ROOT..':header_opened:target_of_target_tip')
+    local tooltip=value..' / '..(health and hpText or text.unknown)
+    if tip and D.luneTip~=tooltip then D.luneTip=tooltip;tip.tooltip=PadUIuc(tooltip) end
+end
+
+-- Zoom de la fenetre Cible : tirer un bord agrandit TOUTE la fenetre et son
+-- contenu (positions, tailles, textes) dans les memes proportions, de 100 a
+-- 300 %. Le facteur est garde pour ce personnage (UI:SAVE:PADUI:TARGET:ZOOM).
+-- Valeurs de base (zoom 100 %) : id, x, y, w, h ; nil = ne pas toucher.
+local ZOOM_DB = 'UI:SAVE:PADUI:TARGET:ZOOM'
+local BASE = {
+    {'header_opened:compact_back', nil, nil, 200, 56},
+    {'header_opened:target_name', 5, -6},
+    {'header_opened:target_title', 0, -20},
+    {'header_opened:target_of_target_back', 5, -39, 160, 14},
+    {'header_opened:target_of_target_hp', 5, -39, nil, 14},
+    {'header_opened:target_of_target_percent', -33, -40},
+    {'header_opened:target_of_target', 5, -40},
+    {'header_opened:target_of_target_tip', 5, -38, 160, 16},
+    -- Modifie : de gauche a droite, distance, etoiles, niveau (au bord droit).
+    -- Distance et fleche sur une ligne a elles, sous le nom (le nom, les
+    -- etoiles et le niveau ne laissaient plus de place sur la premiere).
+    {'header_opened:target_distance', 26, -22},
+    {'header_opened:slot_force', -4, -4, 28, 28},
+    {'header_opened:slot_ring', 9, 0, 9, 28},
+    {'header_opened:impossible', -2, 0, 32, 16},
+    {'header_opened:lock', -5, -3, 14, 14},
+    {'header_opened:target_tinfos', 0, 0, 12, 12},
+    {'pvp_tags', 5, nil, 190, 24},
+    {'pvp_tags:tag_1', 2, 0, 24, 24},
+    {'pvp_tags:tag_0', 2, 0, 24, 24},
+    {'pvp_tags:tag_2', 2, 0, 24, 24},
+    {'pvp_tags:tag_3', 2, 0, 24, 24},
+    {'pvp_tags:tag_4', 2, 0, 24, 24},
+    {'pvp_tags:tag_6', 2, 0, 24, 24},
+    {'content', nil, nil, 198, 16},
+    {'content:content_back', nil, nil, 200, 16},
+    {'content:b_life', 5, 0, 184, 14},
+    {'content:jlife', nil, nil, 184, 16},
+    {'content:jlife:jauge_bar', nil, nil, nil, 16},
+    {'content:jlife:hp_percent_number', 8, 0},
+    {'content:jlife:hp_percent_sign', 1, 0},
+}
+-- Textes : taille de base (celle de PadUIStyle) + reglage de police de PadUI.
+local FONTS = {
+    {'header_opened:target_name', 13}, {'header_opened:target_title', 11},
+    {'header_opened:target_distance', 10}, {'header_opened:target_of_target', 10},
+    {'header_opened:target_of_target_percent', 9}, {'header_opened:target_level', 10},
+    {'content:jlife:hp_percent_number', 10}, {'content:jlife:hp_percent_sign', 10},
+}
+local function round(v) return math.floor(v + 0.5) end
+function D:zoom()
+    local z = db(ZOOM_DB)
+    if not z or z < 100 or z > 300 then z = 100 end
+    return z / 100
+end
+-- Hauteur a 100 % : en-tete 56 (trois lignes) + jauge 16, plus 24 si les tags PvP sont la.
+function D:baseHeight()
+    local tags = getUI(ROOT .. ":pvp_tags")
+    -- Modifie : 6 px de marge en bas.
+    return 78 + ((tags and tags.active) and 24 or 0)
+end
+-- La fenetre a ete tiree : le cote qui a le plus change donne le zoom.
+function D:resize()
+    local window = getUI(ROOT)
+    if not window then return end
+    local k = D:zoom()
+    local kw = (window.w or 200) / 200
+    local kh = (window.h or 56) / D:baseHeight()
+    local nk = (math.abs(kw - k) >= math.abs(kh - k)) and kw or kh
+    nk = math.max(1, math.min(3, nk))
+    setDbProp(ZOOM_DB, round(nk * 100))
+    D.layoutKey = nil
+end
+function D:layout(window)
+    -- Un changement de taille fait a la souris depuis la derniere image.
+    if D.lastW and (window.w ~= D.lastW or window.h ~= D.lastH) then D:resize() end
+    local k = D:zoom()
+    local tags = getUI(ROOT .. ":pvp_tags")
+    local signature = PadUISettings and PadUISettings.signature or ''
+    local key = k .. ':' .. tostring(tags and tags.active) .. ':' .. tostring(signature)
+    if D.layoutKey ~= key then
+        D.layoutKey = key
+        for _, b in ipairs(BASE) do
+            local n = getUI(ROOT .. ':' .. b[1])
+            if n then
+                if b[2] then n.x = round(b[2] * k) end
+                if b[3] then n.y = round(b[3] * k) end
+                if b[4] then n.w = round(b[4] * k) end
+                if b[5] then n.h = round(b[5] * k) end
+            end
+        end
+        -- fontsize n'est pas un champ Lua : on passe par l'action "set",
+        -- comme padui_settings.lua.
+        local delta = db('UI:SAVE:PADUI:FONT_DELTA') or 0
+        if delta < -1 or delta > 1 then delta = 0 end
+        -- Ajout : la taille du texte se regle dans l'installateur (le jeu refuse fontsize en Lua).
+        D.full = round(184 * k)
+        D.fullCible = round(160 * k)
+        setDbProp('UI:VARIABLES:PADUI:TARGET:W_FULL', D.full)
+        -- Le lien de la jauge ne se recalcule qu'au changement de PV : on la
+        -- remet tout de suite a la nouvelle largeur.
+        local hp = db('UI:VARIABLES:BARS:TARGET:HP') or 0
+        local bar = getUI(ROOT .. ':content:jlife:jauge_bar')
+        if bar then bar.w = math.floor(math.max(0, hp) * D.full / 127) end
+        D.lastTargetTick = nil
+    end
+    -- Le jeu replace les etoiles (y = -5 ou 6) et ecrase le fond du niveau
+    -- (h = 16) a chaque changement de cible : on les remet a chaque image,
+    -- etoiles a gauche du niveau, centrees sur lui.
+    local icon = getUI(ROOT .. ':header_opened:impossible')
+    if icon and icon.y ~= 0 then icon.y = 0 end
+    local force = getUI(ROOT .. ':header_opened:slot_force')
+    local fs = round(28 * k)
+    if force and (force.w ~= fs or force.h ~= fs) then force.w = fs; force.h = fs end
+    -- L'en-tete est remis a sa taille a chaque image (le jeu le change).
+    local header = getUI(ROOT .. ":header_opened")
+    if header then header.h = round(56 * k) end
+    local back = getUI(ROOT .. ':header_opened:compact_back')
+    if back then back.h = round(56 * k) end
+    if tags then tags.y = -round(72 * k) end
+    local w, h = round(200 * k), round(D:baseHeight() * k)
+    if window.w ~= w then window.w = w end
+    if window.h ~= h then window.h = h end
+    D.lastW, D.lastH = w, h
+end
+
+-- Nom de la cible sous le radar (texte "dist" de la boussole) : en vert
+-- (police normale : le gras ne peut pas changer en jeu) quand la cible est un roi ou un nomme (6 etoiles ou plus, ou nom
+-- present dans le catalogue PadUI). On colore le texte du jeu lui-meme : un
+-- texte pose par-dessus laissait voir le blanc en dessous.
+local DIST = 'ui:interface:compass:dist'
+local DIST_COLOR = '245 235 210 255'
+local BOSS_COLOR = '60 220 70 255'
+function D:bossCompass()
+    local dist = getUI(DIST)
+    if not dist then return end
+    local boss = false
+    local name = tostring(getTargetName() or ''):gsub('@%b{}', ''):gsub('%s*%(.*$', '')
+    if name ~= '' and isTargetPlayer() == false and isTargetNPC() == false then
+        local stars = tonumber(getTargetLevelForce())
+        boss = (stars and stars >= 6)
+            or (PadUIMobs and PadUIMobs.catalogReference and PadUIMobs:catalogReference(name) ~= nil)
+    end
+    -- Seulement si le texte du radar parle bien de la cible (pas d'un repere).
+    boss = boss and tostring(dist.hardtext or ''):find(name, 1, true) ~= nil
+    -- La couleur est verifiee a chaque image, au cas ou le jeu la remet.
+    local color = boss and BOSS_COLOR or DIST_COLOR
+    if tostring(dist.color) ~= color then dist.color = color end
+    -- Deux fleches vertes encadrent le nom (compass.xml : padui_boss_left/right).
+    for _, id in ipairs({'padui_boss_left', 'padui_boss_right'}) do
+        local arrow = getUI('ui:interface:compass:' .. id)
+        if arrow and arrow.active ~= boss then arrow.active = boss end
+    end
+end
+
+-- Niveau de la cible toujours affiche : le jeu le cache (icone d'etoiles a
+-- la place) quand la cible depasse le joueur de plus de 10 (+10 par membre
+-- du groupe), par exemple un roi 270. Le client connait pourtant ce niveau.
+function D:forceLevel()
+    if isTargetPlayer() ~= false then return end
+    local level = tonumber(getTargetLevel())
+    if not level or level <= 0 then return end
+    local label = getUI(ROOT .. ':header_opened:target_level')
+    if not label then return end
+    local text = tostring(level)
+    if label.hardtext ~= text then label.hardtext = text end
+    -- Le jeu desactive le cercle quand il cache le niveau : le texte, rattache
+    -- au cercle, partait alors au bord de la fenetre. Le cercle revient avec lui.
+    local force = getUI(ROOT .. ':header_opened:slot_force')
+    if force then
+        if not force.active then force.active = true end
+        if tostring(force.color):match('%s0$') then force.color = '255 255 255 255' end
+    end
+    if not label.active then
+        label.active = true
+        -- Couleur de la region de force, comme pour un niveau visible.
+        pcall(function()
+            label.color = getDefine('region_force_' .. tostring(levelToForceRegion(level)))
+        end)
+    end
+end
+
+function D:update()
+    if not game or not game.InGameDbInitialized then return end
+    -- Native consider updates also resize this header; restore the compact layout.
+    local window = getUI(ROOT)
+    local header = getUI(ROOT .. ":header_opened")
+    local tags = getUI(ROOT .. ":pvp_tags")
+    if window then D:layout(window) end
+    pcall(D.bossCompass, D)
+    pcall(D.forceLevel, D)
+    -- Optional target-of-target must not stop the native target/distance update.
+    if not D.targetOfTargetFailed then
+        local ok,err=pcall(D.updateTargetOfTarget,D)
+        if not ok then
+            D.targetOfTargetFailed=true
+            local extra=getUI(ROOT..':header_opened:target_of_target')
+            if extra then
+                local text=words[PadUI:language()] or words.en
+                extra.hardtext=text.prefix..text.empty
+            end
+            local tip=getUI(ROOT..':header_opened:target_of_target_tip')
+            if tip then tip.tooltip=PadUIuc('PadUI: '..tostring(err)) end
+        end
+    end
+    local name = getUI(ROOT .. ":header_opened:target_name")
+    if name then
+        -- Modifie : un PNJ sans nom propre (Adepte des Kamis...) n'a que son
+        -- titre, et la ligne restait vide ; getTargetName le rend vide ou
+        -- entre $ : on prend alors son titre (getTargetTitle, sinon le titre
+        -- que le jeu ecrit dans target_title, cache).
+        local text = tostring(getTargetName() or "")
+        text = text:gsub("@%b{}", ""):gsub("%s*%(.*$", "")
+        text = text:gsub("^%$(.-)%$$", "%1"):match("^%s*(.-)%s*$")
+        if text == "" then
+            local ok, t = pcall(getTargetTitle)
+            t = ok and type(t) == "string" and t or ""
+            text = t:gsub("@%b{}", ""):gsub("%$", ""):match("^%s*(.-)%s*$")
+        end
+        if text == "" then
+            local cache = getUI(ROOT .. ":header_opened:target_title")
+            text = cache and tostring(cache.hardtext or ""):gsub("%$", ""):match("^%s*(.-)%s*$") or ""
+        end
+        name.hardtext = text
+    end
+    local title = getUI(ROOT .. ":header_opened:target_title")
+    if title then title.active = false end
+    local label = getUI(ROOT .. ":header_opened:target_distance")
+    if not label then return end
+    if isPlayerReady and not isPlayerReady() then
+        label.hardtext = "-- m"
+        D:hideArrow()
+        return
+    end
+    local px, py = getPlayerPos()
+    local tx, ty = getTargetPos()
+    if type(px) ~= "number" or type(py) ~= "number"
+        or type(tx) ~= "number" or type(ty) ~= "number" then
+        label.hardtext = "-- m"
+        D:hideArrow()
+        return
+    end
+    local dx, dy = px - tx, py - ty
+    local distance = math.sqrt(dx * dx + dy * dy)
+    if distance ~= distance or distance == math.huge then
+        label.hardtext = "-- m"
+        D:hideArrow()
+        return
+    end
+    label.hardtext = tostring(math.floor(distance + 0.5)) .. " m"
+    D:arrow(px, py, tx, ty, distance)
+end
+
+-- Ajout : la fleche a gauche de la distance. Elle montre la cible par rapport
+-- au regard du personnage (vers le haut : devant), comme le compas : seize
+-- images (padui_fleche_00 a 15), une tous les 22,5 degres.
+local atan2 = math.atan2 or math.atan
+function D:hideArrow()
+    local arrow = getUI(ROOT .. ":header_opened:target_arrow")
+    if arrow and arrow.active then arrow.active = false end
+end
+
+function D:arrow(px, py, tx, ty, distance)
+    local arrow = getUI(ROOT .. ":header_opened:target_arrow")
+    if not arrow then return end
+    -- getPlayerFront : un angle, ou les composantes x, y du regard.
+    local ok, a, b = pcall(getPlayerFront)
+    local heading
+    if ok and type(a) == "number" and type(b) == "number" then
+        heading = atan2(b, a)
+    elseif ok and type(a) == "number" then
+        heading = a
+    end
+    if not heading or distance < 0.5 then
+        D:hideArrow()
+        return
+    end
+    local step = math.floor((atan2(ty - py, tx - px) - heading) / (math.pi / 8) + 0.5) % 16
+    if D.arrowStep ~= step then
+        D.arrowStep = step
+        arrow.texture = string.format("padui_fleche_%02d.tga", step)
+    end
+    if not arrow.active then arrow.active = true end
+end
+
+function D:start()
+    local window = getUI(ROOT)
+    if window then
+        setOnDraw(window, "RyzomTargetDistance:update()")
+        D:update()
+    end
+end

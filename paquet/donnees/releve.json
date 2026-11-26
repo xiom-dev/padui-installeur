@@ -1,0 +1,11 @@
+{
+ "_source": "Releve de la guilde retire de la version publique.",
+ "_valeurs": {
+  "x": "vu en jeu",
+  "-": "vu absent",
+  "?": "donné par une autre source, à confirmer en jeu"
+ },
+ "_releve_le": "",
+ "_cases": 0,
+ "cases": {}
+}

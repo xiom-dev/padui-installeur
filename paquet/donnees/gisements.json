@@ -1,0 +1,1402 @@
+{
+"Beng": {
+"famille": "Ambres",
+"positions": [
+[
+898,
+-14639,
+"Terre de la Continuité"
+],
+[
+1980,
+-15815,
+"Profondeurs Interdites"
+],
+[
+2661,
+-13887,
+"Cité Engloutie"
+],
+[
+3580,
+-10412,
+"Sources Interdites"
+]
+]
+},
+"Hash": {
+"famille": "Ambres",
+"positions": [
+[
+1345,
+-14497,
+"Terre de la Continuité"
+],
+[
+1542,
+-14848,
+"Profondeurs Interdites"
+],
+[
+1753,
+-13673,
+"Cité Engloutie"
+],
+[
+3518,
+-10219,
+"Sources Interdites"
+]
+]
+},
+"Pha": {
+"famille": "Ambres",
+"positions": [
+[
+1279,
+-13981,
+"Terre de la Continuité"
+],
+[
+1427,
+-15032,
+"Profondeurs Interdites"
+],
+[
+1726,
+-13628,
+"Cité Engloutie"
+],
+[
+2971,
+-10137,
+"Sources Interdites"
+]
+]
+},
+"Sha": {
+"famille": "Ambres",
+"positions": [
+[
+1589,
+-14309,
+"Terre de la Continuité"
+],
+[
+1990,
+-13481,
+"Cité Engloutie"
+],
+[
+1997,
+-15205,
+"Profondeurs Interdites"
+],
+[
+3347,
+-10042,
+"Sources Interdites"
+]
+]
+},
+"Soo": {
+"famille": "Ambres",
+"positions": [
+[
+1562,
+-14497,
+"Terre de la Continuité"
+],
+[
+1712,
+-14674,
+"Profondeurs Interdites"
+],
+[
+1845,
+-13616,
+"Cité Engloutie"
+],
+[
+3444,
+-10139,
+"Sources Interdites"
+]
+]
+},
+"Zun": {
+"famille": "Ambres",
+"positions": [
+[
+1476,
+-13704,
+"Terre de la Continuité"
+],
+[
+2023,
+-13749,
+"Cité Engloutie"
+],
+[
+2487,
+-15129,
+"Profondeurs Interdites"
+],
+[
+3193,
+-10084,
+"Sources Interdites"
+]
+]
+},
+"Abhaya": {
+"famille": "Bois",
+"positions": [
+[
+711,
+-14180,
+"Terre de la Continuité"
+],
+[
+2403,
+-15625,
+"Profondeurs Interdites"
+],
+[
+2753,
+-13901,
+"Cité Engloutie"
+],
+[
+3353,
+-10375,
+"Sources Interdites"
+]
+]
+},
+"Eyota": {
+"famille": "Bois",
+"positions": [
+[
+748,
+-13862,
+"Terre de la Continuité"
+],
+[
+2292,
+-15149,
+"Profondeurs Interdites"
+],
+[
+2446,
+-14180,
+"Cité Engloutie"
+],
+[
+3087,
+-10630,
+"Sources Interdites"
+]
+]
+},
+"Kachine": {
+"famille": "Bois",
+"positions": [
+[
+705,
+-13561,
+"Terre de la Continuité"
+],
+[
+1650,
+-15194,
+"Profondeurs Interdites"
+],
+[
+1917,
+-14176,
+"Cité Engloutie"
+],
+[
+3322,
+-10785,
+"Sources Interdites"
+]
+]
+},
+"Motega": {
+"famille": "Bois",
+"positions": [
+[
+677,
+-13979,
+"Terre de la Continuité"
+],
+[
+2366,
+-15100,
+"Profondeurs Interdites"
+],
+[
+2757,
+-14383,
+"Cité Engloutie"
+],
+[
+3262,
+-10519,
+"Sources Interdites"
+]
+]
+},
+"Tama": {
+"famille": "Bois",
+"positions": [
+[
+408,
+-13825,
+"Terre de la Continuité"
+],
+[
+2118,
+-14143,
+"Cité Engloutie"
+],
+[
+2183,
+-14811,
+"Profondeurs Interdites"
+],
+[
+3176,
+-10670,
+"Sources Interdites"
+]
+]
+},
+"Nita": {
+"famille": "Boucles",
+"positions": [
+[
+943,
+-14856,
+"Terre de la Continuité"
+],
+[
+2042,
+-13413,
+"Cité Engloutie"
+],
+[
+2239,
+-14678,
+"Profondeurs Interdites"
+],
+[
+3456,
+-10035,
+"Sources Interdites"
+]
+]
+},
+"Patee": {
+"famille": "Boucles",
+"positions": [
+[
+1128,
+-14309,
+"Terre de la Continuité"
+],
+[
+2269,
+-13225,
+"Cité Engloutie"
+],
+[
+2888,
+-14805,
+"Profondeurs Interdites"
+],
+[
+2933,
+-10432,
+"Sources Interdites"
+]
+]
+},
+"Scratch": {
+"famille": "Boucles",
+"positions": [
+[
+787,
+-14399,
+"Terre de la Continuité"
+],
+[
+1749,
+-13350,
+"Cité Engloutie"
+],
+[
+1972,
+-14672,
+"Profondeurs Interdites"
+],
+[
+3600,
+-10095,
+"Sources Interdites"
+]
+]
+},
+"Scrath": {
+"famille": "Boucles",
+"positions": [
+[
+787,
+-14399,
+"Terre de la Continuité"
+],
+[
+1749,
+-13350,
+"Cité Engloutie"
+],
+[
+1972,
+-14672,
+"Profondeurs Interdites"
+],
+[
+3600,
+-10095,
+"Sources Interdites"
+]
+]
+},
+"Tansy": {
+"famille": "Boucles",
+"positions": [
+[
+1447,
+-14440,
+"Terre de la Continuité"
+],
+[
+1812,
+-13194,
+"Cité Engloutie"
+],
+[
+2651,
+-10734,
+"Sources Interdites"
+],
+[
+2983,
+-14803,
+"Profondeurs Interdites"
+]
+]
+},
+"Yana": {
+"famille": "Boucles",
+"positions": [
+[
+1068,
+-14670,
+"Terre de la Continuité"
+],
+[
+2284,
+-13487,
+"Cité Engloutie"
+],
+[
+2648,
+-14727,
+"Profondeurs Interdites"
+],
+[
+3282,
+-10330,
+"Sources Interdites"
+]
+]
+},
+"Big": {
+"famille": "Carapace",
+"positions": [
+[
+642,
+-14606,
+"Terre de la Continuité"
+],
+[
+1820,
+-14122,
+"Cité Engloutie"
+],
+[
+2458,
+-14924,
+"Profondeurs Interdites"
+],
+[
+3291,
+-10981,
+"Sources Interdites"
+]
+]
+},
+"Cornée": {
+"famille": "Carapace",
+"positions": [
+[
+441,
+-13778,
+"Terre de la Continuité"
+],
+[
+2335,
+-14352,
+"Cité Engloutie"
+],
+[
+2704,
+-14983,
+"Profondeurs Interdites"
+],
+[
+3733,
+-10457,
+"Sources Interdites"
+]
+]
+},
+"Cuty": {
+"famille": "Carapace",
+"positions": [
+[
+1523,
+-14008,
+"Terre de la Continuité"
+],
+[
+2312,
+-14014,
+"Cité Engloutie"
+],
+[
+2675,
+-15389,
+"Profondeurs Interdites"
+],
+[
+3391,
+-11111,
+"Sources Interdites"
+]
+]
+},
+"Grosse": {
+"famille": "Carapace",
+"positions": [
+[
+642,
+-14606,
+"Terre de la Continuité"
+],
+[
+1820,
+-14122,
+"Cité Engloutie"
+],
+[
+2458,
+-14924,
+"Profondeurs Interdites"
+],
+[
+3291,
+-10981,
+"Sources Interdites"
+]
+]
+},
+"Horny": {
+"famille": "Carapace",
+"positions": [
+[
+441,
+-13778,
+"Terre de la Continuité"
+],
+[
+2335,
+-14352,
+"Cité Engloutie"
+],
+[
+2704,
+-14983,
+"Profondeurs Interdites"
+],
+[
+3733,
+-10457,
+"Sources Interdites"
+]
+]
+},
+"Inteligente": {
+"famille": "Carapace",
+"positions": [
+[
+734,
+-14325,
+"Terre de la Continuité"
+],
+[
+1839,
+-14932,
+"Profondeurs Interdites"
+],
+[
+2023,
+-14299,
+"Cité Engloutie"
+],
+[
+3407,
+-10745,
+"Sources Interdites"
+]
+]
+},
+"Mignonne": {
+"famille": "Carapace",
+"positions": [
+[
+1523,
+-14008,
+"Terre de la Continuité"
+],
+[
+2312,
+-14014,
+"Cité Engloutie"
+],
+[
+2675,
+-15389,
+"Profondeurs Interdites"
+],
+[
+3391,
+-11111,
+"Sources Interdites"
+]
+]
+},
+"Smart": {
+"famille": "Carapace",
+"positions": [
+[
+734,
+-14325,
+"Terre de la Continuité"
+],
+[
+1839,
+-14932,
+"Profondeurs Interdites"
+],
+[
+2023,
+-14299,
+"Cité Engloutie"
+],
+[
+3407,
+-10745,
+"Sources Interdites"
+]
+]
+},
+"Splinter": {
+"famille": "Carapace",
+"positions": [
+[
+1632,
+-14385,
+"Terre de la Continuité"
+],
+[
+2417,
+-13741,
+"Cité Engloutie"
+],
+[
+2880,
+-15205,
+"Profondeurs Interdites"
+],
+[
+3182,
+-11140,
+"Sources Interdites"
+]
+]
+},
+"Anete": {
+"famille": "Fibres",
+"positions": [
+[
+349,
+-13950,
+"Terre de la Continuité"
+],
+[
+1876,
+-13423,
+"Cité Engloutie"
+],
+[
+2589,
+-14987,
+"Profondeurs Interdites"
+],
+[
+3371,
+-10945,
+"Sources Interdites"
+]
+]
+},
+"Anète": {
+"famille": "Fibres",
+"positions": [
+[
+349,
+-13950,
+"Terre de la Continuité"
+],
+[
+1876,
+-13423,
+"Cité Engloutie"
+],
+[
+2589,
+-14987,
+"Profondeurs Interdites"
+],
+[
+3371,
+-10945,
+"Sources Interdites"
+]
+]
+},
+"Buo": {
+"famille": "Fibres",
+"positions": [
+[
+1123,
+-13389,
+"Terre de la Continuité"
+],
+[
+2245,
+-13958,
+"Cité Engloutie"
+],
+[
+2566,
+-14883,
+"Profondeurs Interdites"
+],
+[
+2787,
+-10739,
+"Sources Interdites"
+]
+]
+},
+"Dzao": {
+"famille": "Fibres",
+"positions": [
+[
+902,
+-14477,
+"Terre de la Continuité"
+],
+[
+2345,
+-13833,
+"Cité Engloutie"
+],
+[
+2819,
+-15078,
+"Profondeurs Interdites"
+],
+[
+3378,
+-10286,
+"Sources Interdites"
+]
+]
+},
+"Shu": {
+"famille": "Fibres",
+"positions": [
+[
+576,
+-13903,
+"Terre de la Continuité"
+],
+[
+1913,
+-13829,
+"Cité Engloutie"
+],
+[
+1919,
+-15041,
+"Profondeurs Interdites"
+],
+[
+3056,
+-10898,
+"Sources Interdites"
+]
+]
+},
+"Caprice": {
+"famille": "Graines",
+"positions": [
+[
+689,
+-14510,
+"Terre de la Continuité"
+],
+[
+2437,
+-15389,
+"Profondeurs Interdites"
+],
+[
+2499,
+-14350,
+"Cité Engloutie"
+],
+[
+3129,
+-10324,
+"Sources Interdites"
+]
+]
+},
+"Sarina": {
+"famille": "Graines",
+"positions": [
+[
+1281,
+-14094,
+"Terre de la Continuité"
+],
+[
+2345,
+-15346,
+"Profondeurs Interdites"
+],
+[
+2405,
+-14499,
+"Cité Engloutie"
+],
+[
+2818,
+-10361,
+"Sources Interdites"
+]
+]
+},
+"Saurona": {
+"famille": "Graines",
+"positions": [
+[
+1644,
+-14003,
+"Terre de la Continuité"
+],
+[
+2198,
+-14374,
+"Cité Engloutie"
+],
+[
+2202,
+-15133,
+"Profondeurs Interdites"
+],
+[
+2682,
+-10515,
+"Sources Interdites"
+]
+]
+},
+"Silvio": {
+"famille": "Graines",
+"positions": [
+[
+1289,
+-13673,
+"Terre de la Continuité"
+],
+[
+2341,
+-14180,
+"Cité Engloutie"
+],
+[
+2853,
+-10659,
+"Sources Interdites"
+],
+[
+2882,
+-14930,
+"Profondeurs Interdites"
+]
+]
+},
+"Gulatch": {
+"famille": "Huile",
+"positions": [
+[
+492,
+-13380,
+"Terre de la Continuité"
+],
+[
+2079,
+-13661,
+"Cité Engloutie"
+],
+[
+2282,
+-14952,
+"Profondeurs Interdites"
+],
+[
+3413,
+-10319,
+"Sources Interdites"
+]
+]
+},
+"Irin": {
+"famille": "Huile",
+"positions": [
+[
+601,
+-13999,
+"Terre de la Continuité"
+],
+[
+1558,
+-15244,
+"Profondeurs Interdites"
+],
+[
+2345,
+-13542,
+"Cité Engloutie"
+],
+[
+2998,
+-10359,
+"Sources Interdites"
+]
+]
+},
+"Koorin": {
+"famille": "Huile",
+"positions": [
+[
+658,
+-13669,
+"Terre de la Continuité"
+],
+[
+2060,
+-14092,
+"Cité Engloutie"
+],
+[
+2470,
+-15223,
+"Profondeurs Interdites"
+],
+[
+3200,
+-10952,
+"Sources Interdites"
+]
+]
+},
+"Pilan": {
+"famille": "Huile",
+"positions": [
+[
+966,
+-13247,
+"Terre de la Continuité"
+],
+[
+2072,
+-15584,
+"Profondeurs Interdites"
+],
+[
+2138,
+-14186,
+"Cité Engloutie"
+],
+[
+3329,
+-11078,
+"Sources Interdites"
+]
+]
+},
+"Colle": {
+"famille": "Résine",
+"positions": [
+[
+1466,
+-14186,
+"Terre de la Continuité"
+],
+[
+2396,
+-14260,
+"Cité Engloutie"
+],
+[
+2778,
+-15229,
+"Profondeurs Interdites"
+],
+[
+3418,
+-10048,
+"Sources Interdites"
+]
+]
+},
+"Dung": {
+"famille": "Résine",
+"positions": [
+[
+1220,
+-13366,
+"Terre de la Continuité"
+],
+[
+2206,
+-15697,
+"Profondeurs Interdites"
+],
+[
+2585,
+-14444,
+"Cité Engloutie"
+],
+[
+3458,
+-10630,
+"Sources Interdites"
+]
+]
+},
+"Fung": {
+"famille": "Résine",
+"positions": [
+[
+1386,
+-13540,
+"Terre de la Continuité"
+],
+[
+1650,
+-14891,
+"Profondeurs Interdites"
+],
+[
+1909,
+-13987,
+"Cité Engloutie"
+],
+[
+2869,
+-10432,
+"Sources Interdites"
+]
+]
+},
+"Glue": {
+"famille": "Résine",
+"positions": [
+[
+1466,
+-14186,
+"Terre de la Continuité"
+],
+[
+2396,
+-14260,
+"Cité Engloutie"
+],
+[
+2778,
+-15229,
+"Profondeurs Interdites"
+],
+[
+3418,
+-10048,
+"Sources Interdites"
+]
+]
+},
+"Lune": {
+"famille": "Résine",
+"positions": [
+[
+1412,
+-15182,
+"Profondeurs Interdites"
+],
+[
+1482,
+-13864,
+"Terre de la Continuité"
+],
+[
+2417,
+-14030,
+"Cité Engloutie"
+],
+[
+2987,
+-10677,
+"Sources Interdites"
+]
+]
+},
+"Moon": {
+"famille": "Résine",
+"positions": [
+[
+1412,
+-15182,
+"Profondeurs Interdites"
+],
+[
+1482,
+-13864,
+"Terre de la Continuité"
+],
+[
+2417,
+-14030,
+"Cité Engloutie"
+],
+[
+2987,
+-10677,
+"Sources Interdites"
+]
+]
+},
+"Ardente": {
+"famille": "Sève",
+"positions": [
+[
+420,
+-13710,
+"Terre de la Continuité"
+],
+[
+2230,
+-14290,
+"Cité Engloutie"
+],
+[
+2599,
+-15088,
+"Profondeurs Interdites"
+],
+[
+2853,
+-10870,
+"Sources Interdites"
+]
+]
+},
+"Dante": {
+"famille": "Sève",
+"positions": [
+[
+406,
+-13391,
+"Terre de la Continuité"
+],
+[
+1898,
+-15135,
+"Profondeurs Interdites"
+],
+[
+2183,
+-13813,
+"Cité Engloutie"
+],
+[
+3147,
+-10796,
+"Sources Interdites"
+]
+]
+},
+"Enola": {
+"famille": "Sève",
+"positions": [
+[
+795,
+-13227,
+"Terre de la Continuité"
+],
+[
+1667,
+-14952,
+"Profondeurs Interdites"
+],
+[
+2195,
+-13555,
+"Cité Engloutie"
+],
+[
+2964,
+-10594,
+"Sources Interdites"
+]
+]
+},
+"Redhot": {
+"famille": "Sève",
+"positions": [
+[
+420,
+-13710,
+"Terre de la Continuité"
+],
+[
+2230,
+-14290,
+"Cité Engloutie"
+],
+[
+2599,
+-15088,
+"Profondeurs Interdites"
+],
+[
+2853,
+-10870,
+"Sources Interdites"
+]
+]
+},
+"Silverweed": {
+"famille": "Sève",
+"positions": [
+[
+1125,
+-13212,
+"Terre de la Continuité"
+],
+[
+1480,
+-14981,
+"Profondeurs Interdites"
+],
+[
+2089,
+-13280,
+"Cité Engloutie"
+],
+[
+2789,
+-10521,
+"Sources Interdites"
+]
+]
+},
+"Visc": {
+"famille": "Sève",
+"positions": [
+[
+293,
+-13741,
+"Terre de la Continuité"
+],
+[
+1816,
+-15133,
+"Profondeurs Interdites"
+],
+[
+1919,
+-14303,
+"Cité Engloutie"
+],
+[
+3216,
+-11027,
+"Sources Interdites"
+]
+]
+},
+"Adriel": {
+"famille": "Écorce",
+"positions": [
+[
+470,
+-14030,
+"Terre de la Continuité"
+],
+[
+2444,
+-14723,
+"Profondeurs Interdites"
+],
+[
+2628,
+-14215,
+"Cité Engloutie"
+],
+[
+3098,
+-10512,
+"Sources Interdites"
+]
+]
+},
+"Beckers": {
+"famille": "Écorce",
+"positions": [
+[
+1039,
+-13520,
+"Terre de la Continuité"
+],
+[
+1515,
+-14715,
+"Profondeurs Interdites"
+],
+[
+2105,
+-13415,
+"Cité Engloutie"
+],
+[
+3362,
+-9889,
+"Sources Interdites"
+]
+]
+},
+"Mitexi": {
+"famille": "Écorce",
+"positions": [
+[
+998,
+-13352,
+"Terre de la Continuité"
+],
+[
+2390,
+-14952,
+"Profondeurs Interdites"
+],
+[
+2692,
+-14032,
+"Cité Engloutie"
+],
+[
+3298,
+-10694,
+"Sources Interdites"
+]
+]
+},
+"Oath": {
+"famille": "Écorce",
+"positions": [
+[
+966,
+-13688,
+"Terre de la Continuité"
+],
+[
+2163,
+-15002,
+"Profondeurs Interdites"
+],
+[
+2257,
+-13304,
+"Cité Engloutie"
+],
+[
+3560,
+-10632,
+"Sources Interdites"
+]
+]
+},
+"Perfling": {
+"famille": "Écorce",
+"positions": [
+[
+1248,
+-13477,
+"Terre de la Continuité"
+],
+[
+1820,
+-14770,
+"Profondeurs Interdites"
+],
+[
+1939,
+-13251,
+"Cité Engloutie"
+],
+[
+3264,
+-10193,
+"Sources Interdites"
+]
+]
+}
+}

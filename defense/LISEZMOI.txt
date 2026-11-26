@@ -1,0 +1,8 @@
+Fenetre "Defense" du jeu (armure portee, esquive ou parade), remise dans
+PadUI par son auteur le 25/10/2026 (PadUI-Public, commit 32d4bc1, "Restore
+native defense window after client update"). Notre paquet/origine date
+d'avant ce commit : blocs.json reprend ses trois ajouts, mot pour mot
+(inventory.xml : la fenetre ; taskbar.xml : son bouton dans la liste des
+fenetres ; padui_style.lua : son style PadUI). Les autres changements du
+commit (PadAuras) ne sont pas repris.
+Lu par construire.blocs_retours (module base).
