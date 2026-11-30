@@ -448,6 +448,27 @@ def main():
               + (" ..." if len(essais) > 10 else "")
               + "\nRemets les vraies HD dans user/, jeu fermé, puis relance.", flush=True)
         return 1
+    # Deux noms qui ne different que par la casse (18/11, Naoloute sous
+    # Windows : 75_CM.ig et 75_cm.ig, « fichier introuvable ») : un seul
+    # fichier sous Windows, le second ecrase ou emporte le premier. Le jeu
+    # lui-meme a de tels doublons (MA_portail_matis2.dds de matis_maps et
+    # ma_portail_matis2.dds d'objects, deux textures differentes) : leurs HD
+    # ne partent pas, le jeu garde les siennes. Une creative en double est
+    # une erreur a corriger a la source : arret.
+    par_casse = {}
+    for jeu, fichiers in (("hd", hd), ("creatif", creatif), ("event", hd_event)):
+        for nom in fichiers:
+            par_casse.setdefault(nom.lower(), set()).add((jeu, nom))
+    doubles = {k: v for k, v in par_casse.items() if len({n for _j, n in v}) > 1}
+    if any(j == "creatif" for v in doubles.values() for j, _n in v):
+        print("ARRÊT : fichiers créatifs dont le nom ne diffère que par la casse (un seul fichier sous Windows) : "
+              + "; ".join(" / ".join(sorted(n for _j, n in v)) for v in doubles.values()), flush=True)
+        return 1
+    for v in doubles.values():
+        for jeu, nom in v:
+            {"hd": hd, "event": hd_event}[jeu].pop(nom, None)
+        print("Écartées (même nom à la casse près, le jeu garde les siennes) : "
+              + ", ".join(sorted(n for _j, n in v)), flush=True)
     allegees = alleger_tout({"hd": hd, "creatif": creatif, "event": hd_event})
     hd, creatif, hd_event = allegees["hd"], allegees["creatif"], allegees["event"]
     try:

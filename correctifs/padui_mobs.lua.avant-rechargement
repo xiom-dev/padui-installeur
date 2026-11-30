@@ -1,0 +1,1894 @@
+-- Experimental read-only summary of entity database slots. No targeting/actions.
+PadUIMobs=PadUIMobs or {}
+local M=PadUIMobs
+local ROOT='ui:interface:padui_mobs'
+local TEMP='UI:VARIABLES:PADUI:MOBS:'
+local SIZE=14
+-- Lignes definies dans interaction.xml ; SIZE suit la hauteur de la fenetre.
+local MAX_ROWS=30
+local ROW_H=19
+local CACHE='UI:SAVE:PADUI:MOBS:CACHE:'
+-- Ajout : la patrouille de Kirosta, listee en tete et ciblee dans l'ordre
+-- de la macro de la guilde : lacerant, epouvantable, tueur, puis le Grand
+-- Kirosta. Noms compares en minuscules (le jeu varie les majuscules).
+local PATROUILLE={['kirosta lacérant']=1,['kirosta épouvantable']=2,['kirosta tueur']=3,['grand kirosta']=4}
+local function rangPatrouille(name) return PATROUILLE[(name or ''):lower()] end
+local CAPACITY=512
+local NAME_BYTES=128
+local words={
+ de={title='PadUI Umgebung',name='Name',count='Anz.',level='Stufe',force='Sterne',empty='Keine benannten Clientdaten gefunden.',note='',filters={'Named + Bosse','Mit ausgeblendeten','Nur Bosse'},kinds={normal='Normal',named='Named',boss='Boss'},sort='Sortierung: ',orders={'Stufe','Name','Sterne'},summary='%d Figuren / %d Varianten',page='Seite',unknown='Unbekannt',ambiguous='Werte widersprüchlich'},
+ en={title='PadUI Nearby',name='Name',count='Count',level='Level',force='Stars',empty='No named client records found.',note='',filters={'Named + bosses','With hidden ones','Bosses only'},kinds={normal='Normal',named='Named',boss='Boss'},sort='Sort: ',orders={'Level','Name','Stars'},summary='%d entities / %d variants',page='Page',unknown='Unknown',ambiguous='Conflicting values'},
+ fr={title='PadUI Environs',name='Nom',count='Nb.',level='Niveau',force='Étoiles',empty='Aucune donnée nommée trouvée.',note='',filters={'Nommés + boss','Avec les masqués','Boss uniquement'},kinds={normal='Normal',named='Nommé',boss='Boss'},sort='Tri : ',orders={'Niveau','Nom','Étoiles'},summary='%d entités / %d variantes',page='Page',unknown='Inconnu',ambiguous='Valeurs contradictoires'}
+}
+local function db(path)return tonumber(getDbProp(path)) or 0 end
+local function clean(value)return tostring(value or ''):gsub('@%b{}',''):gsub('%s*%(.*$',''):gsub('%$.*$',''):match('^%s*(.-)%s*$') end
+local function text(id,value)
+ local n=getUI(ROOT..':content:'..id)
+ if n and n.hardtext~=value then n.hardtext=value end
+end
+local function call(fn,arg)
+ if fn==nil then return nil end
+ local ok,result
+ if arg==nil then ok,result=pcall(fn) else ok,result=pcall(fn,arg) end
+ if ok then return result end
+ M.lastApiError=tostring(result)
+ return nil
+end
+function M:words()return words[PadUI:language()] or words.en end
+-- Independent, manually curated reference list (initially empty).
+function M:catalogReference(name)
+ local data=PadUIMobCatalog or {}
+ local language=tostring(getClientCfgVar('LanguageCode') or 'en')
+ return (data[language] and data[language][name])
+  or (data.en and data.en[name]) or (data.de and data.de[name]) or (data.fr and data.fr[name])
+end
+function M:shouldPersist(name,metadata)
+ return type(name)=='string' and #name>0 and #name<=NAME_BYTES
+  and name:sub(1,1)~='#' and not name:find('_',1,true) and not name:find('%z')
+  and metadata and type(metadata.level)=='number' and metadata.level>0
+  and type(metadata.force)=='number' and metadata.force>=6
+  and not M:catalogReference(name)
+end
+-- UI:SAVE is serialized in the character's native interface configuration.
+-- Store full UTF-8 names as signed 32-bit packs, without truncating keys.
+function M:loadCache()
+ if M.cacheLoaded or not game or not game.InGameDbInitialized then return end
+ M.byName=M.byName or {};M.cacheIndex={};M.savedMetadata={};M.usedSlots={}
+ for slot=0,CAPACITY-1 do
+  local base=CACHE..slot..':'
+  local length=db(base..'LENGTH')
+  if length>=1 and length<=NAME_BYTES and length==math.floor(length) then
+   local bytes={}
+   for block=0,math.ceil(length/4)-1 do
+    local packed=db(base..'NAME:'..block)
+    if packed<0 then packed=packed+4294967296 end
+    for offset=0,3 do
+     if #bytes<length then bytes[#bytes+1]=string.char(math.floor(packed/(256^offset))%256) end
+    end
+   end
+   local name=table.concat(bytes)
+   local level,stars=db(base..'LEVEL'),db(base..'STARS')
+   local metadata={level=level,force=stars}
+   if M:shouldPersist(name,metadata) then
+    M.usedSlots[slot]=true
+    M.byName[name]=metadata;M.savedMetadata[name]=metadata;M.cacheIndex[name]=slot
+   else
+    -- Drop invalid and ordinary-creature cache entries.
+    setDbProp(base..'LENGTH',0);setDbProp(base..'LEVEL',-1);setDbProp(base..'STARS',0)
+    for block=0,math.ceil(length/4)-1 do setDbProp(base..'NAME:'..block,0) end
+   end
+  end
+ end
+ M.cacheLoaded=true
+end
+function M:saveKnown(name,metadata)
+ M:loadCache()
+ if not M.cacheLoaded or not M:shouldPersist(name,metadata) then return end
+ local previous=M.savedMetadata[name]
+ if previous and previous.level==metadata.level and previous.force==metadata.force then return end
+ local slot=M.cacheIndex[name]
+ if slot==nil then
+  slot=0;while slot<CAPACITY and M.usedSlots[slot] do slot=slot+1 end
+  if slot>=CAPACITY then M.lastApiError='PadUI cache full (512 names)';return end
+  local base=CACHE..slot..':'
+  for block=0,math.ceil(#name/4)-1 do
+   local packed=0
+   for offset=0,3 do packed=packed+(name:byte(block*4+offset+1) or 0)*256^offset end
+   if packed>=2147483648 then packed=packed-4294967296 end
+   setDbProp(base..'NAME:'..block,packed)
+  end
+ end
+ local base=CACHE..slot..':'
+ setDbProp(base..'LEVEL',metadata.level);setDbProp(base..'STARS',metadata.force)
+ setDbProp(base..'LENGTH',#name)
+ M.cacheIndex[name]=slot;M.usedSlots[slot]=true
+ M.savedMetadata[name]={level=metadata.level,force=metadata.force}
+end
+function M:reference(name)
+ local reference=M:catalogReference(name)
+ if reference then return reference end
+ if rangPatrouille(name) then return {kind='named'} end
+ local learned=M.byName and M.byName[name]
+ if learned and learned.force and learned.force>=6 then
+   return {level=learned.level,force=learned.force,kind=learned.force>=7 and 'boss' or 'named',native=true}
+ end
+end
+function M:allowsReference(reference)
+ if not reference then return false end
+ local filter=db('UI:SAVE:PADUI:MOBS:FILTER')
+ if filter==2 then return reference.kind=='boss' end
+  return reference.kind=='named' or reference.kind=='boss'
+end
+-- Ajout (17/11/2026) : les Ossements (restes d'un roi) dans la liste, pour
+-- les trouver et les examiner (clic droit, "J'ai besoin de quelques
+-- informations") : PadUI recopie l'examen dans le journal
+-- (padui_mobmap.lua). Jamais vises par le Ciblage auto.
+function M.nomTraduit(nom)
+ nom=tostring(nom or '')
+ if nom:sub(1,1)~='[' then return nom end
+ local ok,langue=pcall(getClientCfgVar,'LanguageCode')
+ langue=ok and string.sub(string.lower(tostring(langue)),1,2) or 'en'
+ local defaut
+ for code,texte in nom:gmatch('%[(%a%a)%]([^%[]*)') do
+  if code==langue then return texte end
+  if code=='wk' then defaut=texte end
+ end
+ return defaut or nom
+end
+local OSSEMENTS={ossements=true,bones=true,knochen=true,huesos=true}
+M.NOM_OSSEMENTS='[wk]Bones[de]Knochen[fr]Ossements[es]Huesos'
+function M.estOssements(nom) return OSSEMENTS[string.lower(tostring(nom or ''))]==true end
+-- Les tas d'Ossements : sans plaque de nom et sans fiche pour Lua (P4 = 0,
+-- constate le 17/11/2026 avec /entites) ; seul leur identifiant de nom (P6)
+-- les distingue. Il est appris la premiere fois qu'un tas est cible et
+-- garde dans save/padui_ossements.txt ; s'il change (serveur redemarre),
+-- il suffit de recibler un tas.
+local FICHIER_OS='save/padui_ossements.txt'
+function M.idOssements(id)
+ id=tonumber(id) or 0
+ if id==0 then return false end
+ if M.idOs==nil then
+  M.idOs=false
+  local f=io.open(FICHIER_OS,'r')
+  if f then M.idOs=tonumber(f:read('*l') or '') or false;f:close() end
+ end
+ return id==M.idOs
+end
+function M.retenirIdOs(id)
+ id=tonumber(id) or 0
+ if id==0 or id==M.idOs then return end
+ M.idOs=id
+ local f=io.open(FICHIER_OS,'w')
+ if f then f:write(tostring(id)..'\n');f:close() end
+end
+-- Correctif : un tas a plus de OS_LOIN m du joueur (position du slot restee
+-- apres une teleportation) ; faux si une position manque.
+M.OS_LOIN=200
+function M.osLoin(base)
+ local ok,px,py=pcall(getPlayerPos)
+ if not ok or type(px)~='number' or type(py)~='number' then return false end
+ local x=(tonumber(getDbProp(base..'P0')) or 0)/1000
+ local y=(tonumber(getDbProp(base..'P1')) or 0)/1000
+ if x==0 and y==0 then return false end
+ return (x-px)*(x-px)+(y-py)*(y-py)>M.OS_LOIN*M.OS_LOIN
+end
+-- Une seule fois : chaque fonction d'origine est gardee et appelee.
+function M:brancherOssements()
+ if M.ossementsBranches then return end
+ M.ossementsBranches=true
+ for _,nomFonction in ipairs({'referenceListe','reference'}) do
+  local avant=M[nomFonction]
+  if avant then
+   M[nomFonction]=function(self,name,...)
+    if M.estOssements(name) then return {kind='named',ossements=true} end
+    return avant(self,name,...)
+   end
+  end
+ end
+ local ciblable=M.listeCiblable
+ if ciblable then
+  M.listeCiblable=function(self)
+   local l={}
+   for _,e in ipairs(ciblable(self)) do
+    if not M.estOssements(e.name) then l[#l+1]=e end
+   end
+   return l
+  end
+ end
+end
+-- Ajout (22/11/2026) : clic droit sur une ligne Ossements d'Environs. Le
+-- tas est cible puis examine ("J'ai besoin de quelques informations", la
+-- meme option que le menu du jeu : le perso marche jusqu'a 3 m du tas).
+-- La reponse du serveur (displaySystemInfo) donne le nom du roi : il est
+-- affiche au centre de l'ecran, garde sur la ligne ("Ossements
+-- (Kincherkya)") et dans les annonces G/E ("Ossements de Kincherkya", lieu). Un tas deja examine : le clic
+-- droit redonne seulement le nom. Le jeu n'envoie le nom du roi qu'a celui
+-- qui examine : rien a lire a distance.
+M.OS_EXAMEN_DELAI=6000
+-- Le message du jeu, comme outils/rois-releve.py : "... ces restes sont
+-- ceux d'un Timketh mort voici environ 12 heure(s)." (d'une, morte,
+-- minute, jour ; apostrophe droite ou typographique). Un roi tue depuis
+-- peu : "mort voici moins d'1 heure" (22/11, Kirokin pas reconnu).
+function M.lireExamen(s)
+ if type(s)=='userdata' then s=s:toUtf8() end
+ if type(s)~='string' then return nil end
+ s=s:gsub('@%b{}','')
+ local roi,mort=s:match('ceux d.-une? (.-) (morte?) voici ')
+ if not roi or roi=='' then return nil end
+ local n,unite=s:match('voici environ (%d+) (%a+)')
+ return {roi=roi,mort=mort,n=tonumber(n) or 0,unite=unite or 'heure'}
+end
+-- Les tas examines, par place (slot) : {roi, mort, n, unite, t, x, y}.
+-- Une place reprise par une autre entite (autre endroit) est oubliee.
+M.osRois=M.osRois or {}
+local function posPlace(base)
+ return (tonumber(getDbProp(base..'P0')) or 0)/1000,(tonumber(getDbProp(base..'P1')) or 0)/1000
+end
+function M:roiDuTas(slot,base)
+ local r=M.osRois[slot]
+ if not r then return nil end
+ local x,y=posPlace(base)
+ if math.abs(x-r.x)>3 or math.abs(y-r.y)>3 then M.osRois[slot]=nil;return nil end
+ return r
+end
+-- "Ossements de Kincherkya" : le nom du roi seulement (22/11, Ludo : pas
+-- l'heure de sa mort).
+function M.texteOs(nom,r)
+ if not r then return nom end
+ return nom..' de '..r.roi
+end
+local function centre(texte)
+ local ok=pcall(displaySystemInfo,texte,'BC')
+ if not ok and ucstring then pcall(function() displaySystemInfo(ucstring(texte),'BC') end) end
+end
+-- La reponse du serveur : retenue pour le tas cible, puis le nom au centre.
+function M:noterExamen(t)
+ local r=M.lireExamen(t)
+ if not r then return end
+ local slot=tonumber(getDbProp('UI:VARIABLES:TARGET:SLOT')) or 0
+ r.t=os.time()
+ if slot>=1 and slot<255 then
+  r.x,r.y=posPlace('SERVER:Entities:E'..slot..':')
+  M.osRois[slot]=r
+ end
+ M.examen=nil
+ centre(M.texteOs(M.nomTraduit(M.NOM_OSSEMENTS),r))
+ M.lastTick=nil
+end
+-- Une seule fois, meme si l'interface recharge ce fichier ; la carte
+-- (padui_mobmap.lua) garde aussi la sienne pour le journal.
+if type(displaySystemInfo)=='function' and not M.dsiOriginal then
+ M.dsiOriginal=displaySystemInfo
+ displaySystemInfo=function(t,cat,...)
+  local r=M.dsiOriginal(t,cat,...)
+  pcall(M.noterExamen,M,t)
+  return r
+ end
+end
+-- Le nom du roi apres "Ossements" sur la ligne, une fois la liste dessinee
+-- (M:render est retouche par plusieurs passes de l'installateur : on n'y
+-- touche pas). Branche une seule fois, depuis M:scan.
+function M:nomsRois()
+ local rows=M.vue or {}
+ local change=false
+ for index=0,SIZE-1 do
+  local entry=rows[(M.page or 0)*SIZE+index+1]
+  if entry and entry.roiOs then
+   text('row'..index..':name',entry.name..' ('..entry.roiOs.roi..')')
+   change=true
+  end
+ end
+ if change then M:largeurNoms() end
+end
+function M:brancherExamen()
+ if M.examenBranche then return end
+ M.examenBranche=true
+ local rendu=M.render
+ M.render=function(self,...)
+  local r=rendu(self,...)
+  pcall(M.nomsRois,M)
+  return r
+ end
+end
+-- L'option d'examen parmi celles du menu de la cible (textes du serveur) :
+-- options de mission puis page web, reconnue au mot "information".
+local function texteOption(chemin)
+ local ok,id=pcall(getDbProp,chemin)
+ id=ok and tonumber(id) or 0
+ if id==0 then return nil end
+ local pret=call(isDynStringAvailable,id)
+ if not pret then return nil end
+ local t=call(getDynString,id)
+ if type(t)=='userdata' then t=t:toUtf8() end
+ return tostring(t or '')
+end
+local function estExamen(t)
+ t=string.lower(t)
+ return t:find('information',1,true)~=nil or t:find('informaci',1,true)~=nil
+end
+function M.optionExamen()
+ local vus={}
+ for k=0,7 do
+  local t=texteOption('LOCAL:TARGET:CONTEXT_MENU:MISSIONS_OPTIONS:'..k..':TITLE')
+  if t then
+   vus[#vus+1]=t
+   if estExamen(t) then return 'mission_option','id='..k,vus end
+  end
+ end
+ local t=texteOption('LOCAL:TARGET:CONTEXT_MENU:WEB_PAGE_TITLE')
+ if t then
+  vus[#vus+1]=t
+  if estExamen(t) then return 'context_web_page','',vus end
+ end
+ return nil,nil,vus
+end
+-- Le clic droit d'une ligne.
+function M:examiner(index)
+ local entry=(M.vue or M.rows or {})[(M.page or 0)*SIZE+index+1]
+ if not entry or not M.estOssements(entry.name) then return end
+ if entry.roiOs then centre(M.texteOs(entry.name,entry.roiOs));return end
+ M:aim(entry)
+ M.examen={debut=nltime.getLocalTime()}
+ M:examenSuite(M.examen.debut)
+end
+-- A chaque tick, tant que l'examen attend le menu de la cible (le serveur
+-- l'envoie apres le ciblage).
+function M:examenSuite(now)
+ local ex=M.examen
+ if not ex then return end
+ local cible=M.nomTraduit(clean(call(getTargetName) or ''))
+ local ah,params,vus
+ if M.estOssements(cible) then ah,params,vus=M.optionExamen() end
+ if ah then
+  M.examen=nil
+  pcall(runAH,nil,ah,params)
+  return
+ end
+ if now-ex.debut>M.OS_EXAMEN_DELAI then
+  M.examen=nil
+  local options=vus and #vus>0 and (' (options : '..table.concat(vus,' / ')..')') or ''
+  centre('PadUI : examen impossible, fais clic droit sur les ossements dans le jeu'..options)
+ end
+end
+-- Ajout (18/11) : allege : les chemins des 254 places, faits une fois.
+local CHEMINS_E,PLAQUES_E={},{}
+for slot=1,254 do
+ CHEMINS_E[slot]='SERVER:Entities:E'..slot..':'
+ PLAQUES_E[slot]='ui:interface:in_scene_entity_info_'..slot..':right:info0'
+end
+-- Ajout (22/11/2026) : les annonces G/E d'Environs avec le lien de position
+-- du chat (patch du jeu du 22/11) : un clic sur le lien montre la carte et
+-- propose d'en faire un repere. Le jeu ne partage depuis le Lua que la
+-- position du joueur (celle d'un point de la carte demande un vrai clic
+-- droit sur la carte) : le roi est a portee de vue d'Environs. Le message
+-- part par la saisie du chat principal ("/g texte" puis le lien, comme si
+-- le joueur appuyait sur Entree). Sans saisie utilisable, l'annonce part
+-- comme avant, en texte avec le lieu.
+M.COMMANDES_LIEN={[3]='/g ',[2]='/p '}
+-- Essai : chaque etape dans les infos systeme (a retirer avant le paquet).
+M.LIEN_DIAG=true
+local function diag(t) if M.LIEN_DIAG then pcall(displaySystemInfo,'PadUI lien : '..t) end end
+function M.saisieChat()
+ local eb=getUI('ui:interface:main_chat:content:ebw:eb')
+ if eb then return eb end
+ local chat=getUI('ui:interface:main_chat')
+ if chat then
+  local ok,trouve=pcall(function() return chat:find('eb') end)
+  if ok then return trouve end
+ end
+ return nil
+end
+-- true si le message est parti avec le lien.
+function M:envoyerAvecLien(texte,mode)
+ local cmd=M.COMMANDES_LIEN[tonumber(mode)]
+ local eb=cmd and M.saisieChat()
+ if not eb then diag('pas de saisie (mode '..tostring(mode)..')') return false end
+ local ok,avant=pcall(function() return eb.input_string end)
+ if not ok or type(avant)~='string' then diag('saisie illisible : '..tostring(avant)) return false end
+ local debut=cmd..texte..' '
+ eb.input_string=debut
+ eb.cursor_pos=#debut
+ local okp,errp=pcall(runAH,nil,'share_map_position','source=player|destination=main')
+ local apres=eb.input_string
+ diag('partage '..tostring(okp)..' '..tostring(errp)..' | avant ['..tostring(debut)..'] apres ['..tostring(apres)..'] curseur '..tostring(eb.cursor_pos))
+ if type(apres)~='string' or #apres<=#debut or apres:sub(1,#debut)~=debut then
+  -- Pas de lien pose (position inconnue, saisie pleine...).
+  eb.input_string=avant
+  return false
+ end
+ local oke,erre=pcall(runAH,eb,'chat_box_entry','')
+ diag('envoi '..tostring(oke)..' '..tostring(erre)..' | reste ['..tostring(eb.input_string)..']')
+ -- Ce que le joueur ecrivait lui est rendu, et le clavier revient au jeu.
+ if avant~='' and eb.input_string=='' then eb.input_string=avant end
+ pcall(function() eb:cancelFocusOnText() end)
+ return true
+end
+-- M:announce construit le texte puis l'envoie par runAH 'talk' : il est
+-- appele une fois sans le lieu (le lien le donne) et sans rien envoyer, le
+-- texte part avec le lien ; sinon M:announce d'avant, tel quel.
+function M:brancherLien()
+ if M.lienBranche then return end
+ M.lienBranche=true
+ local annonce=M.announce
+ M.announce=function(self,index,mode)
+  local vrai,where=runAH,M.where
+  local talk
+  runAH=function(c,ah,p,...)
+   if ah=='talk' then talk=p return end
+   return vrai(c,ah,p,...)
+  end
+  M.where=function() return {} end
+  local ok=pcall(annonce,self,index,mode)
+  runAH,M.where=vrai,where
+  local texte=ok and type(talk)=='string' and talk:match('|text=(.*)$') or nil
+  diag('annonce '..tostring(ok)..' | texte ['..tostring(texte)..']')
+  if texte and texte~='' and M:envoyerAvecLien(texte,mode) then return end
+  return annonce(self,index,mode)
+ end
+end
+function M:scan()
+ M:brancherOssements()
+ M:brancherExamen()
+ M:brancherLien()
+ M:loadCache()
+ local groups,total={},0
+ M.sheetCache=M.sheetCache or {};M.learned={}
+ M.lastApiError=nil
+ local selected=db('UI:VARIABLES:TARGET:SLOT')
+ local targetSheet=clean(call(getTargetSheet) or '')
+ local targetLevel=tonumber(call(getTargetLevel))
+ local targetStars=tonumber(call(getTargetLevelForce))
+ local targetName=clean(call(getTargetName) or '')
+ if selected>=1 and selected<255 and selected==math.floor(selected)
+  and targetName~='' and targetSheet~='' and targetLevel and targetLevel>0
+  and targetStars and targetStars>=6 and call(isTargetPlayer)==false
+  and call(isTargetNPC)==false and targetSheet:match('%.creature$')
+  and not M:catalogReference(targetName)
+  and targetName:sub(1,1)~='#' and not targetName:find('_',1,true) then
+  local metadata={sheet=targetSheet,level=targetLevel,force=targetStars}
+  M.byName=M.byName or {};M.byName[targetName]=metadata
+  M:saveKnown(targetName,metadata)
+ end
+ -- Ajout : boss d'event (08/11, Ulukyn DEV, niveau 400, hors des listes) :
+ -- un non-joueur vu en cible au-dessus du niveau 270 (aucune creature du
+ -- jeu n'y monte), quelle que soit sa feuille. Retenu pour la session avec
+ -- son titre (2e ligne au-dessus de sa tete, info1) ; Environs le montre
+ -- comme un roi (M:referenceListe), titre devant le nom (M:render).
+ if selected>=1 and selected<255 and targetName~='' and targetName:sub(1,1)~='#'
+  and targetLevel and targetLevel>270 and call(isTargetPlayer)==false then
+  local plaque=getUI('ui:interface:in_scene_entity_info_'..selected..':right:info1')
+  local titre=plaque and clean(plaque.hardtext) or ''
+  M.evenements=M.evenements or {}
+  local ev=M.evenements[targetName]
+  if not ev or (ev.titre=='' and titre~='') then
+   M.evenements[targetName]={level=targetLevel,force=targetStars and targetStars>0 and targetStars or nil,titre=titre}
+  end
+ end
+ M:retenirPatrouille(selected,targetName)
+ -- Ajout (18/11) : allege : les plaques deja lues par retenirPatrouille.
+ local plaques=M.plaquesLues;M.plaquesLues=nil
+ for slot=1,254 do
+  local base=CHEMINS_E[slot]
+  local plate
+  if plaques then plate=plaques[slot] or nil else plate=getUI(PLAQUES_E[slot]) end
+  local plateName=plate and clean(plate.hardtext) or ''
+  -- Scene names are authoritative; P6 may describe a different server string after re-entry.
+  local name=plateName
+  if slot==selected and targetName~='' then name=targetName end
+  name=M.nomTraduit(name) -- Ajout : nom en plusieurs langues (Ossements)
+  -- Ajout : les Ossements n'ont ni plaque de nom ni fiche (P4 = 0) ; leur
+  -- identifiant de nom (P6), appris en ciblant un tas, les reconnait.
+  -- Correctif : seulement une entite presente (cadre de plaque, vide pour un
+  -- tas) ; un tas a plus de 200 m est le reste d'une entite partie
+  -- (teleportation) : le serveur n'envoie rien aussi loin.
+  if slot==selected and M.estOssements(name) and plate then M.retenirIdOs(db(base..'P6')) end
+  if name=='' and plate and M.idOssements(db(base..'P6')) then name=M.nomTraduit(M.NOM_OSSEMENTS) end
+  if M.estOssements(name) and M.osLoin(base) then name='' end
+  if name~='' then -- Ajout (18/11) : allege : une place sans nom n'est jamais retenue
+  local nameId=db(base..'P6')
+  -- Filter the displayed name before grouping/counting; unresolved #ID placeholders are omitted.
+  local reference=M:referenceListe(name,slot==selected and targetSheet or nil)
+  if name~='' and name:sub(1,1)~='#' and not name:find('_',1,true) and M:allowsReference(reference)
+   and (not rangPatrouille(name) or (M.patrouilleSlots or {})[slot] or M:kirostaProche(slot)) then
+   local rawSheet=db(base..'P4')
+   local key='name:'..name..':'..tostring(rawSheet)
+   -- Ajout : un tas examine garde le nom de son roi (une ligne par roi).
+   local roiOs=M.estOssements(name) and M:roiDuTas(slot,base) or nil
+   if roiOs then key=key..':'..roiOs.roi end
+   local entry=groups[key]
+   if not entry then
+    entry={key=key,nameId=nameId,rawSheet=rawSheet,count=0,slots={},name=name,reference=reference}
+    entry.roiOs=roiOs
+    groups[key]=entry
+   end
+   entry.count=entry.count+1;total=total+1
+   entry.slots[#entry.slots+1]=slot
+   -- Ajout : le niveau vu au clic (cible), retenu pour cette entite tant
+   -- qu'elle garde ce nom ; seul niveau annonce (M:announce).
+   M.clics=M.clics or {}
+   if slot==selected and targetLevel and targetLevel>0 then M.clics[slot]={name=name,level=targetLevel} end
+   local clic=M.clics[slot]
+   if clic and clic.name~=name then M.clics[slot]=nil;clic=nil end
+   if clic then entry.niveauClic=clic.level end
+   if slot==selected and targetSheet~='' then
+    M.learned[key]={sheet=targetSheet,level=targetLevel and targetLevel>=0 and targetLevel or nil,force=targetStars and targetStars>0 and targetStars or nil}
+
+   end
+  end
+  end -- Ajout (18/11) : allege
+ end
+ local rows={}
+ for key,entry in pairs(groups) do
+  local known=M.learned[key]
+  local sheet=known and known.sheet
+  if not sheet and entry.rawSheet~=0 and entry.rawSheet~=-1 then
+   local unsigned=entry.rawSheet<0 and entry.rawSheet+4294967296 or entry.rawSheet
+   if M.sheetCache[entry.rawSheet]==nil then
+    M.sheetCache[entry.rawSheet]=clean(call(getSheetName,unsigned) or '')
+   end
+   sheet=M.sheetCache[entry.rawSheet]
+  end
+  entry.sheet=sheet or ''
+  local metadata=known or (entry.name and M.byName and M.byName[entry.name])
+  entry.level=(metadata and metadata.level) or entry.reference.level
+  entry.force=(metadata and metadata.force) or entry.reference.force
+  entry.kind=entry.reference.kind
+  if metadata and metadata.sheet then entry.sheet=metadata.sheet end
+  -- ForceLevel is the native star rating. RegionForce is not a substitute.
+  rows[#rows+1]=entry
+ end
+ M.rows=rows;M.total=total
+end
+-- Ajout : distance et fleche de la plus proche des creatures d'une ligne.
+local atan2=math.atan2 or math.atan
+function M:distance(index,entry)
+ local p=ROOT..':content:row'..index..':'
+ local label=getUI(p..'dist');local arrow=getUI(p..'arrow')
+ local ok,px,py=pcall(getPlayerPos)
+ local best,bx,by
+ if ok and type(px)=='number' and type(py)=='number' then
+  for _,slot in ipairs(entry.slots or {}) do
+   local base='SERVER:Entities:E'..slot..':'
+   local x=(tonumber(getDbProp(base..'P0')) or 0)/1000
+   local y=(tonumber(getDbProp(base..'P1')) or 0)/1000
+   if x~=0 or y~=0 then
+    local d=math.sqrt((x-px)*(x-px)+(y-py)*(y-py))
+    if not best or d<best then best,bx,by=d,x,y end
+   end
+  end
+ end
+ if label then
+  local v=best and (tostring(math.floor(best+0.5))..' m') or '--'
+  if label.hardtext~=v then label.hardtext=v end
+ end
+ if not arrow then return end
+ local heading
+ local ok2,a,b=pcall(getPlayerFront)
+ if ok2 and type(a)=='number' and type(b)=='number' then heading=atan2(b,a)
+ elseif ok2 and type(a)=='number' then heading=a end
+ local show=best~=nil and best>=0.5 and heading~=nil
+  and RyzomTargetDistance~=nil and RyzomTargetDistance.arrow~=nil
+ if show then
+  local step=math.floor((atan2(by-py,bx-px)-heading)/(math.pi/8)+0.5)%16
+  M.arrowSteps=M.arrowSteps or {}
+  if M.arrowSteps[index]~=step then
+   M.arrowSteps[index]=step
+   arrow.texture=string.format('padui_fleche_%02d.tga',step)
+  end
+ end
+ if arrow.active~=show then arrow.active=show end
+end
+function M:render()
+ M:fit(true)
+ local w=M:words();local rows=M.rows or {};local order=db('UI:SAVE:PADUI:MOBS:SORT')
+ if order<0 or order>2 then order=0 end
+ table.sort(rows,function(a,b)
+  local ra,rb=rangPatrouille(a.name) or 99,rangPatrouille(b.name) or 99
+  if ra~=rb then return ra<rb end
+  if order==0 and (a.level or -1)~=(b.level or -1) then return (a.level or -1)>(b.level or -1) end
+  if order~=1 and (a.force or -1)~=(b.force or -1) then return (a.force or -1)>(b.force or -1) end
+  local an,bn=a.name or '',b.name or ''
+  if an~=bn then return an:lower()<bn:lower() end
+  return a.key<b.key
+ end)
+ -- Ajout : une ligne par patrouille au complet, a la place de ses 4.
+ rows=M:patrouilles(rows)
+ M.vue=rows
+ local pages=math.max(1,math.ceil(#rows/SIZE))
+ M.page=math.max(0,math.min(pages-1,M.page or 0))
+ local title=getUI(ROOT..':header_opened:title');if title then title.hardtext=w.title;title.color=PadUI:accent() end
+ -- Ajout : la case Ciblage auto.
+ local auto=getUI(ROOT..':header_opened:auto');if auto then auto.pushed=db('UI:SAVE:PADUI:MOBS:AUTO')==1 end
+ -- Ajout : le bouton Ciblage auto, l'aplat de la couleur d'en-tete quand il est actif.
+ local sel=getUI(ROOT..':header_opened:auto_back:sel')
+ if sel then sel.color=(db('UI:SAVE:PADUI:MOBS:AUTO')==1 and PadUISettings and PadUISettings.accent)
+  and PadUISettings:accent(120) or '0 0 0 0' end
+ local text_auto=({fr='Ciblage auto',de='Auto-Ziel',en='Auto target'})[PadUI:language()] or 'Auto target'
+ local label=getUI(ROOT..':header_opened:auto_text');if label and label.hardtext~=text_auto then label.hardtext=text_auto end
+ PadUI:setText('ui:interface:gestion_windows:inventory:padui_mobs:text',w.title)
+ text('name_heading',w.name);text('count_heading',w.count);text('level_heading',w.level);text('force_heading',w.force)
+ local resume=string.format(w.summary,M.total or 0,#rows)
+ text('summary',resume)
+ text('note',w.note);text('sort_text',w.sort..w.orders[order+1])
+ local filter=db('UI:SAVE:PADUI:MOBS:FILTER');text('filter_text',w.filters[filter+1] or w.filters[1])
+ text('page',w.page..' '..(M.page+1)..' / '..pages)
+ local empty=getUI(ROOT..':content:empty');if empty then empty.active=#rows==0 and db('UI:SAVE:PADUI:MOBS:COMPACT')~=1;empty.hardtext=w.empty end
+ local team=M:inTeam()
+ for index=0,SIZE-1 do
+  local entry=rows[M.page*SIZE+index+1]
+  local row=getUI(ROOT..':content:row'..index)
+  local visible=entry~=nil and db('UI:SAVE:PADUI:MOBS:COMPACT')~=1
+  if row and row.active~=visible then row.active=visible end
+  local id=entry and entry.nameId or 0
+  if entry then
+   text('row'..index..':name',entry.name or (id~=0 and ('#'..id) or w.unknown))
+   -- Ajout : un boss d'event, son titre devant son nom.
+   local ev=entry.reference and entry.reference.evenement and M.evenements and M.evenements[entry.name]
+   if ev and ev.titre~='' then text('row'..index..':name',ev.titre..' ('..entry.name..')') end
+   text('row'..index..':count',entry.patrouille and '' or tostring(entry.count))
+   -- Ajout : PATROUILLE en rouge, les autres noms de leur couleur.
+   local nom=getUI(ROOT..':content:row'..index..':name')
+   if nom then
+    M.couleurNom=M.couleurNom or nom.color
+    local c=entry.patrouille and '255 60 60 255'
+     or (entry.reference and entry.reference.masque and '130 130 130 255') or M.couleurNom
+    if c and nom.color~=c then nom.color=c end
+   end
+   text('row'..index..':level',entry.level and tostring(entry.level) or '--')
+   text('row'..index..':force',entry.force and tostring(entry.force) or '--')
+   M:distance(index,entry)
+   -- Ajout : - masque ce roi ou ce nomme chez soi, + le reaffiche.
+   local mq=entry.reference~=nil and entry.reference.index~=nil
+   for _,id in ipairs({'mq_back','mq_text','mq'}) do
+    local b=getUI(ROOT..':content:row'..index..':'..id);if b and b.active~=mq then b.active=mq end
+   end
+   if mq then text('row'..index..':mq_text',entry.reference.masque and '+' or '-') end
+   -- Ajout : le bouton d'equipe seulement en equipe.
+   for _,id in ipairs({'eq_back','eq_text','eq'}) do
+    local b=getUI(ROOT..':content:row'..index..':'..id);if b and b.active~=team then b.active=team end
+   end
+   local tip=getUI(ROOT..':content:row'..index..':tip')
+   if tip then
+    local samples={};for i=1,math.min(6,#entry.slots) do samples[i]=tostring(entry.slots[i]) end
+    local value=(entry.name or (id~=0 and ('#'..id) or w.unknown))..' / Sheet: '..(entry.sheet~='' and entry.sheet or w.unknown)..' / P4: '..entry.rawSheet..' / P6: '..id..' / Slots: '..table.concat(samples,', ')
+    value=value..' / '..(entry.reference.native and 'Client: ' or 'Ballistic Mystix: ')..(w.kinds[entry.kind] or '')
+    if entry.reference.ambiguous then value=value..' / '..w.ambiguous end
+    if M.lastApiError then value=value..' / API: '..M.lastApiError end
+    if M.luneTip~=value then M.luneTip=value;tip.tooltip=PadUIuc(value) end
+   end
+  end
+ end
+ M:layout()
+ M:largeurNoms()
+end
+-- Ajout : la fenetre ne se reduit jamais en dessous du nom le plus long
+-- affiche (le nom commence a 60 px, la fleche de distance a 154 px plus
+-- l'elargissement) ; elle s'elargit seule si un nom plus long apparait.
+function M:largeurNoms()
+ if db('UI:SAVE:PADUI:MOBS:COMPACT')==1 then return end
+ local root=getUI(ROOT);if not root then return end
+ local plus=0
+ for i=0,SIZE-1 do
+  local row=getUI(ROOT..':content:row'..i)
+  if row and row.active then
+   local nom=getUI(ROOT..':content:row'..i..':name')
+   if nom and nom.w>plus then plus=nom.w end
+  end
+ end
+ local mini=math.max(400,math.min(900,400+plus+4-90))
+ if root.pop_min_w~=mini then root.pop_min_w=mini end
+ if root.w<mini then root.w=mini;M.fitHeight=nil;M:fit(true) end
+end
+function M:layout()
+ local compact=db('UI:SAVE:PADUI:MOBS:COMPACT')==1
+ if M.layoutCompact==compact then return end
+ local root=getUI(ROOT);local content=getUI(ROOT..':content')
+ if not root or not content then return end
+ -- Le mode compact retient la hauteur choisie et la rend au retour.
+ if compact then
+  if root.h>=183 then M.fullHeight=root.h end
+  root.h=54;content.h=34
+ elseif M.fullHeight or root.h<183 then
+  root.h=M.fullHeight or 392;M.fullHeight=nil
+ end
+ local back=getUI(ROOT..':content:back');if back then back.h=content.h end
+ for _,id in ipairs({'sort','sort_back','sort_text','filter','filter_back','filter_text','name_heading','count_heading','level_heading','force_heading','previous','previous_back','previous_text','page','next','next_back','next_text','note'}) do
+  -- Ajout : le tri et le filtre restent caches quand le haut est replie.
+  local plie=db('UI:SAVE:PADUI:MOBS:ENTETE')==1
+   and ({sort=1,sort_back=1,sort_text=1,filter=1,filter_back=1,filter_text=1})[id]
+  local on=not compact and not plie
+  local n=getUI(ROOT..':content:'..id);if n and n.active~=on then n.active=on end
+ end
+ for i=0,MAX_ROWS-1 do
+  local row=getUI(ROOT..':content:row'..i)
+  if row then row.active=not compact and i<SIZE and (M.vue or M.rows or {})[(M.page or 0)*SIZE+i+1]~=nil end
+ end
+ local label=getUI(ROOT..':header_opened:compact_text');if label then label.hardtext=compact and '+' or '−' end
+ -- Ajout : le resume et la fleche qui convient (replier / deplier).
+ local plie=db('UI:SAVE:PADUI:MOBS:ENTETE')==1
+ local resume=getUI(ROOT..':content:summary');if resume and resume.active==plie then resume.active=not plie end
+ local cacher=getUI(ROOT..':header_opened:entete_cacher');if cacher then cacher.active=not plie end
+ local montrer=getUI(ROOT..':header_opened:entete_montrer');if montrer then montrer.active=plie end
+ root:invalidateCoords();content:invalidateCoords();M.layoutCompact=compact
+ M.fitHeight=nil;if not compact then M:fit() end
+end
+-- Redimensionnement : le nombre de lignes par page suit la hauteur, et le
+-- bas de la fenetre (pages, note) descend avec elle.
+function M:fit(quiet)
+ if db('UI:SAVE:PADUI:MOBS:COMPACT')==1 then return end
+ local root=getUI(ROOT);local content=getUI(ROOT..':content')
+ if not root or not content then return end
+ local fitKey=root.h..':'..root.w..':'..db('UI:SAVE:PADUI:MOBS:ENTETE')
+ if M.fitHeight==fitKey then return end
+ -- Ajout : le haut replie (fleche de l'en-tete), la liste remonte de 48 px.
+ local up=db('UI:SAVE:PADUI:MOBS:ENTETE')==1 and 48 or 0
+ local size=math.max(3,math.min(MAX_ROWS,math.floor((root.h-126+up)/ROW_H)))
+ local bottom=70-up+ROW_H*size
+ for _,id in ipairs({'name_heading','count_heading','level_heading','force_heading'}) do
+  local n=getUI(ROOT..':content:'..id);if n and n.y~=-(52-up) then n.y=-(52-up) end
+ end
+ for i=0,MAX_ROWS-1 do
+  local n=getUI(ROOT..':content:row'..i);if n and n.y~=-(70-up)-ROW_H*i then n.y=-(70-up)-ROW_H*i end
+ end
+ local vide=getUI(ROOT..':content:empty');if vide and vide.y~=-(76-up) then vide.y=-(76-up) end
+ content.h=root.h-20
+ local back=getUI(ROOT..':content:back');if back then back.h=content.h end
+ for _,id in ipairs({'previous','previous_back','next','next_back'}) do
+  local n=getUI(ROOT..':content:'..id);if n then n.y=-(bottom+2) end
+ end
+ for _,id in ipairs({'previous_text','page','next_text'}) do
+  local n=getUI(ROOT..':content:'..id);if n then n.y=-(bottom+6) end
+ end
+ local note=getUI(ROOT..':content:note');if note then note.y=-(bottom+27) end
+ for i=size,MAX_ROWS-1 do
+  local row=getUI(ROOT..':content:row'..i);if row and row.active then row.active=false end
+ end
+ -- Largeur (400 a 900) : la colonne des noms s'elargit, les autres
+ -- colonnes et les boutons de droite se decalent d'autant.
+ local extra=math.max(0,math.min(500,(root.w or 400)-400))
+ local function put(id,prop,value)
+  local n=getUI(ROOT..':'..id);if n and n[prop]~=value then n[prop]=value end
+ end
+ put('header_opened','w',398+extra);put('header_opened:back','w',398+extra)
+ for _,id in ipairs({'compact_back','compact_text','compact','close_back','close_text','close'}) do
+  local n=getUI(ROOT..':header_opened:'..id)
+  if n then M.baseX=M.baseX or {};M.baseX[id]=M.baseX[id] or n.x;n.x=M.baseX[id]+extra end
+ end
+ content.w=398+extra;if back then back.w=content.w end
+ put('content:count_heading','x',234+extra);put('content:level_heading','x',282+extra);put('content:force_heading','x',342+extra)
+ put('content:next_back','x',362+extra);put('content:next_text','x',367+extra);put('content:next','x',362+extra)
+ for i=0,MAX_ROWS-1 do
+  local p='content:row'..i
+  put(p,'w',382+extra);put(p..':back','w',382+extra);put(p..':tip','w',382+extra)
+  put(p..':count','x',226+extra);put(p..':arrow','x',154+extra);put(p..':dist','x',170+extra);put(p..':level','x',274+extra);put(p..':force','x',334+extra)
+  -- Ajout : le nom n'est jamais coupe ; c'est la fenetre qui s'elargit
+  -- (M:largeurNoms). line_maxw ne se change que par setLineMaxW.
+  local nm=getUI(ROOT..':'..p..':name');if nm and not M.nomsEntiers then nm:setLineMaxW(2000) end
+ end
+ M.nomsEntiers=true
+ SIZE=size;M.fitHeight=fitKey
+ root:invalidateCoords();content:invalidateCoords()
+ if not quiet then M:render() end
+end
+-- Ajout : la fleche de l'en-tete replie (v=1) ou deplie (v=0) le haut.
+function M:entete(v)
+ setDbProp('UI:SAVE:PADUI:MOBS:ENTETE',v)
+ M.layoutCompact=nil;M.fitHeight=nil;M:render()
+end
+function M:toggleCompact()
+ setDbProp('UI:SAVE:PADUI:MOBS:COMPACT',db('UI:SAVE:PADUI:MOBS:COMPACT')==1 and 0 or 1)
+ M.layoutCompact=nil;M:render()
+end
+-- Wiki boss suffixes are hints only; never identify a player from a name.
+local function bossSuffix(name)
+ local lower=tostring(name or ''):lower()
+ return lower:match('kan$') or lower:match('kin$') or lower:match('keth$')
+  or lower:match('kya$') or lower:match('kyo$') or lower:match('koo$')
+end
+function M:notifyBosses()
+ M.seenBosses=M.seenBosses or {}
+ local now=nltime.getLocalTime()
+ -- Clear all reported boss names together every five minutes.
+ if not M.bossAlertResetAt or now<M.bossAlertResetAt or now-M.bossAlertResetAt>=300000 then
+  M.seenBosses={}
+  M.bossAlertResetAt=now
+ end
+ local slot=db('UI:VARIABLES:TARGET:SLOT')
+ local name=clean(call(getTargetName) or '')
+ local sheet=clean(call(getTargetSheet) or '')
+ local stars=tonumber(call(getTargetLevelForce))
+ local creature=slot>=1 and slot<255 and slot==math.floor(slot)
+  and sheet:match('%.creature$') and call(isTargetPlayer)==false
+  and call(isTargetNPC)==false
+ local confirmed=creature and stars and stars>=7 and bossSuffix(name)
+ if not confirmed then return end
+ if M.seenBosses[name] then return end
+ M.seenBosses[name]=true
+ local lang=PadUI:language()
+ local prefix=lang=='de' and 'Boss gefunden: ' or (lang=='fr' and 'Boss détecté : ' or 'Boss found: ')
+ local message='PadUI: '..prefix..name
+ -- Modifie : la ligne des infos systeme est ecrite par target_distance.lua
+ -- (en vert, rois et nommes), ici seulement la fenetre d'alerte.
+ local popup=getUI('ui:interface:padui_boss_alert:content:message')
+ local window=getUI('ui:interface:padui_boss_alert')
+ -- Ajout : pas de fenetre si l'alerte est coupee dans les Reglages (BOSS_ALERT_OFF).
+ if tonumber(getDbProp('UI:SAVE:PADUI:BOSS_ALERT_OFF'))==1 then return end
+ if popup and window then popup.hardtext=message;window.active=true;M.alertUntil=now+10000 end
+end
+-- Correctif (18/11/2026, Ludo : « Environs ne garde pas sa position et sa
+-- taille a chaque reconnexion »). Le jeu retenait la fenetre dans chacun de
+-- ses 6 bureaux (interface_<perso>.icfg) et reposait a l'arrivee une vieille
+-- copie (bureau 0 : 1015,183 en 441 x 183 ; bureaux 1 a 5 : 760,736 en
+-- 441 x 392). Comme le Menu de la Lune le 14/11 : le jeu ne la retient plus
+-- (savable="false") ; PadUI retient sa place, sa taille et son ouverture
+-- (UI:SAVE:PADUI:MOBS:PLACE, LARGEUR, HAUTEUR, OUVERTE ; 0 = jamais retenu)
+-- et les remet une fois, 2 s apres l'arrivee. x et y dans un seul nombre,
+-- 15 bits chacun, comme le Menu de la Lune.
+local PLACE_DECALAGE,PLACE_PAS=16384,32768
+local function placeBorne(v) return math.max(1-PLACE_DECALAGE,math.min(PLACE_DECALAGE-1,math.floor(v+0.5))) end
+local function placeEmballer(x,y) return (placeBorne(x)+PLACE_DECALAGE)*PLACE_PAS+placeBorne(y)+PLACE_DECALAGE end
+local function placeDeballer(v) return v//PLACE_PAS-PLACE_DECALAGE,v%PLACE_PAS-PLACE_DECALAGE end
+local PLACE='UI:SAVE:PADUI:MOBS:'
+function M:memoirePlace(root,now)
+ if not M.placeRemise then
+  M.placeArrivee=M.placeArrivee or now
+  if now-M.placeArrivee<2000 then return end
+  M.placeRemise=now
+  local p,w,h,o=db(PLACE..'PLACE'),db(PLACE..'LARGEUR'),db(PLACE..'HAUTEUR'),db(PLACE..'OUVERTE')
+  pcall(function()
+   local x,y
+   if p>0 then x,y=placeDeballer(p) end
+   -- Plus haute que son bord haut, le jeu la remonterait : la place gagne
+   -- (meme regle que le Menu de la Lune).
+   if h>0 and y and y>0 and h>y then h=math.max(183,math.floor(y)) end
+   if w>0 then root.w=w end
+   if h>0 then root.h=h;M.layoutCompact=nil end
+   if x then root.x,root.y=x,y end
+   M.fitHeight=nil
+   root:invalidateCoords()
+   if o==2 and not root.active then root.active=true elseif o==1 and root.active then root.active=false end
+  end)
+  return
+ end
+ if now-M.placeRemise<1000 then return end
+ if M.placeVu and now>=M.placeVu and now-M.placeVu<500 then return end
+ M.placeVu=now
+ local o=root.active and 2 or 1
+ if db(PLACE..'OUVERTE')~=o then setDbProp(PLACE..'OUVERTE',o) end
+ if not root.active then return end
+ local p=placeEmballer(root.x,root.y)
+ if db(PLACE..'PLACE')~=p then setDbProp(PLACE..'PLACE',p) end
+ local w=math.floor(root.w)
+ if db(PLACE..'LARGEUR')~=w then setDbProp(PLACE..'LARGEUR',w) end
+ -- Repliee (mode compact), sa hauteur est celle d'avant le repli.
+ local h=db(PLACE..'COMPACT')==1 and math.floor(M.fullHeight or 0) or math.floor(root.h)
+ if h>0 and db(PLACE..'HAUTEUR')~=h then setDbProp(PLACE..'HAUTEUR',h) end
+end
+-- Ajout : releve des rois (11/11) : un roi qui apparait dans Environs est
+-- note une fois (PadUIMobMap:releve, sorte 1), de nouveau apres 2 min
+-- sans l'avoir vu.
+function M:releverRois()
+ if not (PadUIMobMap and PadUIMobMap.releve and PadUIMobMap.estRoi) then return end
+ local t=os.time()
+ M.roisVus=M.roisVus or {}
+ for _,entry in ipairs(M.rows or {}) do
+  if entry.name and PadUIMobMap:estRoi(entry.name) then
+   if not M.roisVus[entry.name] then
+    for _,slot in ipairs(entry.slots or {}) do
+     local x=(tonumber(getDbProp('SERVER:Entities:E'..slot..':P0')) or 0)/1000
+     local y=(tonumber(getDbProp('SERVER:Entities:E'..slot..':P1')) or 0)/1000
+     if x~=0 or y~=0 then PadUIMobMap:releve(entry.name,1,x,y);break end
+    end
+   end
+   M.roisVus[entry.name]=t
+  end
+ end
+ for name,vu in pairs(M.roisVus) do if t-vu>120 then M.roisVus[name]=nil end end
+end
+function M:tick(force)
+ if not game or not game.InGameDbInitialized then return end
+ local now=nltime.getLocalTime()
+ if M.alertUntil and now>=M.alertUntil then
+  local alert=getUI('ui:interface:padui_boss_alert');if alert then alert.active=false end
+  M.alertUntil=nil
+ end
+ local root=getUI(ROOT)
+ if root then pcall(M.memoirePlace,M,root,now) end -- Correctif : memoire de la place
+ if M.examen then pcall(M.examenSuite,M,now) end -- Ajout : examen des ossements
+ if not root or not root.active then return end
+ if not force and M.lastTick and now>=M.lastTick and now-M.lastTick<1000 then return end
+ M.lastTick=now
+ local ok,err=pcall(function()M:scan();M:render();M:autoTarget();M:notifyBosses()end)
+ pcall(M.releverRois,M) -- Ajout : releve des rois.
+ if not ok then text('summary','PadUI: '..tostring(err)) end
+end
+-- Cible une ligne : par sa fiche si on la connait (comme la macro
+-- target entity=xxx.creature), sinon par son nom avec /tar.
+function M:aim(entry)
+ local sheet=entry.sheet or ''
+ local ok,err
+ if sheet:match('%.creature$') then
+  ok,err=pcall(runAH,nil,'target','entity='..sheet..'|quiet=true')
+ else
+  ok,err=pcall(runCommand,'tar',entry.name)
+ end
+ -- Ajout : jamais un joueur a la place de la creature voulue. Le nom
+ -- entre guillemets (sans la recherche par mots-cles du jeu), puis plus rien.
+ if ok and call(isTargetPlayer)==true then
+  pcall(runAH,nil,'no_target','')
+  pcall(runCommand,'tar','"'..entry.name..'"')
+  if call(isTargetPlayer)==true then pcall(runAH,nil,'no_target','') end
+ end
+ if not ok then text('summary','PadUI: '..tostring(err)) end
+end
+-- Ciblage automatique : un nomme ou un boss qui vient d'apparaitre dans la
+-- liste est cible une fois (/tar), le premier dans l'ordre d'affichage.
+-- Il ne l'est plus tant qu'il reste en vue.
+-- Ajout : enchainement de la patrouille (ciblage auto). Quand la cible, un
+-- membre de la patrouille, est morte (vie a 0 deux passages de suite : juste
+-- apres un changement de cible la vie lue peut etre encore l'ancienne), le
+-- suivant encore en vie est cible, dans l'ordre de PATROUILLE. Rien si le
+-- joueur vise autre chose. Les morts sont oubliees quand la patrouille
+-- n'est plus en vue.
+-- Ajout : une ligne par patrouille au complet (ses 4 noms en vue), a la
+-- place de ses membres, en rouge : PATROUILLE, ou PATROUILLE 1, 2... de
+-- la plus proche a la plus lointaine quand plusieurs sont en vue (13
+-- Kirostas le 29/10). Chaque Kirosta compte dans la patrouille de son
+-- Grand (M.patrouilleGroupe, M:retenirPatrouille). Le jeu ne vise qu'au
+-- nom, la creature la plus proche (getEntityByName) : le clic sur une
+-- patrouille lointaine peut viser un Kirosta de la plus proche.
+-- 12/11 (Ludo) : les memes 4 noms sont aussi ceux de Kirostas ordinaires
+-- (meute des Profondeurs avec son Grand Kirosta). Un groupe n'est une
+-- patrouille que s'il a ete vu au complet (M.patrouillesVues, oublie quand
+-- plus aucun de ses membres n'est en vue) ; ses restants gardent alors leurs
+-- lignes (un membre tue). Les Kirostas d'un groupe jamais vu au complet ne
+-- sont ni affiches ni cibles par le ciblage auto (M.patrouilleAffichee).
+-- Correctif (18/11, Ludo : « la patrouille m'a trouve et elle n'est pas
+-- detectee ») : le tueur et l'epouvantable de la patrouille l'attaquaient
+-- sans leur Grand a 30 m (journal 08:17, coups de 1324 et 1214). Un
+-- Kirosta a moins de KIROSTA_PROCHE m du joueur est toujours affiche :
+-- patrouille ou meute ordinaire, il est sur lui. La cible d'une entite
+-- (P7) ne le dit pas : 0 aussi pour les creatures sans cible (/entites
+-- du 18/11 08:37).
+M.KIROSTA_PROCHE=40
+function M:kirostaProche(slot)
+ local ok,px,py=pcall(getPlayerPos)
+ if not ok or type(px)~='number' or type(py)~='number' then return false end
+ local base='SERVER:Entities:E'..slot..':'
+ local x=(tonumber(getDbProp(base..'P0')) or 0)/1000
+ local y=(tonumber(getDbProp(base..'P1')) or 0)/1000
+ if x==0 and y==0 then return false end
+ return (x-px)*(x-px)+(y-py)*(y-py)<=M.KIROSTA_PROCHE*M.KIROSTA_PROCHE
+end
+function M:patrouilles(rows)
+ local groupes,ordre={},{}
+ for _,e in ipairs(rows) do
+  local r=rangPatrouille(e.name)
+  if r then
+   for _,s in ipairs(e.slots or {}) do
+    local g=(M.patrouilleGroupe or {})[s] or 0
+    if not groupes[g] then groupes[g]={};ordre[#ordre+1]=g end
+    groupes[g][r]=groupes[g][r] or {entree=e,slots={}}
+    local ms=groupes[g][r].slots;ms[#ms+1]=s
+   end
+  end
+ end
+ local lignes,pris={},{}
+ local ok,px,py=pcall(getPlayerPos)
+ if not ok or type(px)~='number' or type(py)~='number' then px,py=nil,nil end
+ M.patrouillesVues=M.patrouillesVues or {}
+ local enVue={}
+ for _,g in ipairs(ordre) do
+  local m=groupes[g]
+  enVue[g]=true
+  if g~=0 and m[1] and m[2] and m[3] and m[4] then
+   M.patrouillesVues[g]=true
+   local membres,slots,best={},{},nil
+   for r=1,4 do
+    local c={}
+    for k,v in pairs(m[r].entree) do c[k]=v end
+    c.slots=m[r].slots;c.count=#m[r].slots;membres[r]=c
+    for _,s in ipairs(m[r].slots) do
+     slots[#slots+1]=s;pris[s]=true
+     local base='SERVER:Entities:E'..s..':'
+     local x=(tonumber(getDbProp(base..'P0')) or 0)/1000
+     local y=(tonumber(getDbProp(base..'P1')) or 0)/1000
+     if px and (x~=0 or y~=0) then
+      local d=(x-px)*(x-px)+(y-py)*(y-py)
+      if not best or d<best then best=d end
+     end
+    end
+   end
+   lignes[#lignes+1]={name='PATROUILLE',patrouille=membres,slots=slots,count=#slots,
+    key='patrouille:'..g,sheet='',rawSheet=0,reference={},kind='patrouille',dist=best or math.huge}
+  end
+ end
+ for g in pairs(M.patrouillesVues) do if not enVue[g] then M.patrouillesVues[g]=nil end end
+ table.sort(lignes,function(a,b)
+  if a.dist~=b.dist then return a.dist<b.dist end
+  return a.key<b.key
+ end)
+ if #lignes>1 then for i,l in ipairs(lignes) do l.name='PATROUILLE '..i end end
+ -- Les membres restants d'une patrouille deja vue au complet gardent leurs
+ -- lignes ; les Kirostas des autres groupes sont caches.
+ local vue,affiches={},{}
+ for _,l in ipairs(lignes) do
+  vue[#vue+1]=l
+  for _,c in ipairs(l.patrouille) do affiches[c.key]=true end
+ end
+ for _,e in ipairs(rows) do
+  if rangPatrouille(e.name) then
+   local reste={}
+   for _,s in ipairs(e.slots or {}) do
+    local g=(M.patrouilleGroupe or {})[s] or 0
+    if not pris[s] and (M.patrouillesVues[g] or M:kirostaProche(s)) then reste[#reste+1]=s end
+   end
+   if #reste>0 then
+    local c={}
+    for k,v in pairs(e) do c[k]=v end
+    c.slots=reste;c.count=#reste;vue[#vue+1]=c;affiches[e.key]=true
+   end
+  else vue[#vue+1]=e end
+ end
+ M.patrouilleAffichee=affiches
+ return vue
+end
+-- Ajout : ce que le ciblage auto peut viser, les lignes de M.rows sans les
+-- Kirostas caches par M:patrouilles (M:render passe avant M:autoTarget).
+function M:listeCiblable()
+ local l={}
+ for _,e in ipairs(M.rows or {}) do
+  if not rangPatrouille(e.name) or (M.patrouilleAffichee or {})[e.key] then l[#l+1]=e end
+ end
+ return l
+end
+-- Ajout : la signature du Grand Kirosta. Meme feuille pour un Kirosta de
+-- patrouille et un Kirosta d'un groupe ordinaire (ckfpf2 dans les deux cas,
+-- 29/10) ; seule la patrouille a un Grand Kirosta. Un Kirosta a 30 m au
+-- plus d'un Grand est retenu (par son numero d'entite), et le reste tant
+-- qu'il est en vue, meme apres la mort du Grand. Les autres ne sont pas
+-- affiches (M:scan). Chacun est rattache au Grand le plus proche, son
+-- numero d'entite dans M.patrouilleGroupe (une ligne par patrouille).
+function M:retenirPatrouille(selected,targetName)
+ local presents,grands,gardes,groupe={},{},{},{}
+ local plaques={} -- Ajout (18/11) : allege : gardees pour M:scan
+ for slot=1,254 do
+  local plate=getUI(PLAQUES_E[slot])
+  plaques[slot]=plate or false
+  local name=plate and clean(plate.hardtext) or ''
+  if slot==selected and targetName~='' then name=targetName end
+  local r=rangPatrouille(name)
+  if r then
+   local base='SERVER:Entities:E'..slot..':'
+   local p={slot=slot,name=name:lower(),x=(tonumber(getDbProp(base..'P0')) or 0)/1000,
+    y=(tonumber(getDbProp(base..'P1')) or 0)/1000}
+   presents[slot]=p
+   if r==4 and (p.x~=0 or p.y~=0) then grands[#grands+1]=p end
+  end
+ end
+ for slot,p in pairs(presents) do
+  if (M.patrouilleSlots or {})[slot]==p.name then
+   gardes[slot]=p.name;groupe[slot]=(M.patrouilleGroupe or {})[slot]
+  elseif p.x~=0 or p.y~=0 then
+   local proche
+   for _,g in ipairs(grands) do
+    local dx,dy=p.x-g.x,p.y-g.y
+    local d=dx*dx+dy*dy
+    if d<=30*30 and (not proche or d<proche) then proche=d;gardes[slot]=p.name;groupe[slot]=g.slot end
+   end
+  end
+ end
+ M.plaquesLues=plaques
+ M.patrouilleSlots=gardes;M.patrouilleGroupe=groupe
+end
+-- Ajout : Environs ne garde que les rois (feuille en 7) et les nommes (en 5)
+-- de la liste, plus la patrouille. Le jeu donne la force 7 a d'autres
+-- creatures (Gingo violent, Torbak imposant, 29/10) : PadUI les prenait
+-- pour des rois. Chaque feuille a son rang dans la liste (FEUILLES_RANG).
+local FEUILLES,FEUILLES_RANG={},{}
+for f in ([[
+chgdb5 chdfb5 ckbib5 chfjb5 chhdc5 chpdc5 ccafc5 chafc5 hegc5 ckbic5 ccdjc5 ckijc5
+cdalc5 chblc5 chclc5 ccfcd5 cdcdd5 cchdd5 chhdd5 ckhdd5 ccidd5 chmdd5 ccafd5 ccjfd5
+chnfd5 ckbid5 ccajd5 chcjd5 ccijd5 cbcld5 cheld5 ccfld5 cdapd5 chbpd5 chgpd5 ckhpd5
+ccipd5 ckjpd5 cbbde5 ccbde5 cdcde5 ckdde5 ckede5 chgde5 cchde5 ckhde5 ckide5 chkde5
+cclde5 chwde5 chafe5 cdbfe5 ccdfe5 ckdfe5 ckefe5 ckffe5 ckgfe5 ckhfe5 ckife5 ckjfe5
+cckfe5 chlfe5 chqfe5 chrfe5 ckbie5 ccaje5 cdbje5 ccdje5 ckdje5 cheje5 ckeje5 ckfje5
+ckije5 chuje5 chale5 ccdle5 ckdle5 ccele5 ckgle5 chhle5 ckhle5 chsle5 chape5 chbpe5
+ckdpe5 ckepe5 ckfpe5 ckgpe5 cchpe5 ckipe5 chlpe5 ccope5 chxpe5 cbacf5 cdccf5 cpfcf5
+ccgcf5 ckedf5 ckfdf5 ccidf5 chldf5 chsdf5 ccdff5 ckgff5 cckff5 chlff5 chvff5 ckbif5
+cbajf5 chajf5 cdbjf5 ckdjf5 ccfjf5 chtjf5 ccdlf5 ckdlf5 ccflf5 ckglf5 chrlf5 ckdpf5
+ckepf5 ckfpf5 ccgpf5 chgpf5 ckgpf5 chhpf5 ckhpf5 ckipf5 ckjpf5 chlpf5 ccmpf5 ccopf5
+cbadb7 ccadb7 cdadb7 chadb7 ckadb7 cpadb7 cbbdb7 ccbdb7 cdbdb7 chbdb7 ckbdb7 cpbdb7
+cbcdb7 cccdb7 cdcdb7 chcdb7 cpcdb7 ccddb7 ckddb7 cpddb7 ccedb7 chedb7 ckedb7 cpedb7
+ccfdb7 chfdb7 ckfdb7 cpfdb7 ccgdb7 chgdb7 ckgdb7 cchdb7 chhdb7 ckhdb7 ccidb7 ckidb7
+ccjdb7 ckjdb7 cckdb7 chkdb7 ccldb7 chldb7 ccmdb7 chmdb7 ccndb7 chndb7 ccodb7 ccpdb7
+chpdb7 chqdb7 chrdb7 chsdb7 chtdb7 chudb7 chvdb7 chwdb7 chxdb7 cbafb7 ccafb7 cdafb7
+chafb7 ckafb7 cpafb7 cbbfb7 ccbfb7 cdbfb7 chbfb7 ckbfb7 cpbfb7 cbcfb7 cccfb7 cdcfb7
+chcfb7 cpcfb7 ccdfb7 ckdfb7 cpdfb7 ccefb7 chefb7 ckefb7 cpefb7 ccffb7 chffb7 ckffb7
+cpffb7 ccgfb7 chgfb7 ckgfb7 cchfb7 chhfb7 ckhfb7 ccifb7 ckifb7 ccjfb7 ckjfb7 cckfb7
+chkfb7 cclfb7 chlfb7 ccmfb7 chmfb7 ccnfb7 chnfb7 ccofb7 ccpfb7 chpfb7 chqfb7 chrfb7
+chsfb7 chtfb7 chufb7 chvfb7 chwfb7 chxfb7 ckeib7 cbajb7 ccajb7 cdajb7 chajb7 ckajb7
+cpajb7 cbbjb7 ccbjb7 cdbjb7 chbjb7 ckbjb7 cpbjb7 cbcjb7 cccjb7 cdcjb7 chcjb7 cpcjb7
+ccdjb7 ckdjb7 cpdjb7 ccejb7 chejb7 ckejb7 cpejb7 ccfjb7 chfjb7 ckfjb7 cpfjb7 ccgjb7
+chgjb7 ckgjb7 cchjb7 chhjb7 ckhjb7 ccijb7 ckijb7 ccjjb7 ckjjb7 cckjb7 chkjb7 ccljb7
+chljb7 ccmjb7 chmjb7 ccnjb7 chnjb7 ccojb7 ccpjb7 chpjb7 chqjb7 chrjb7 chsjb7 chtjb7
+chujb7 chvjb7 chwjb7 chxjb7 cbalb7 ccalb7 cdalb7 chalb7 ckalb7 cpalb7 cbblb7 ccblb7
+cdblb7 chblb7 ckblb7 cpblb7 cbclb7 ccclb7 cdclb7 chclb7 cpclb7 ccdlb7 ckdlb7 cpdlb7
+ccelb7 chelb7 ckelb7 cpelb7 ccflb7 chflb7 ckflb7 cpflb7 ccglb7 chglb7 ckglb7 cchlb7
+chhlb7 ckhlb7 ccilb7 ckilb7 ccjlb7 ckjlb7 ccklb7 chklb7 ccllb7 chllb7 ccmlb7 chmlb7
+ccnlb7 chnlb7 ccolb7 ccplb7 chplb7 chqlb7 chrlb7 chslb7 chtlb7 chulb7 chvlb7 chwlb7
+chxlb7 cbapb7 ccapb7 cdapb7 chapb7 ckapb7 cpapb7 cbbpb7 ccbpb7 cdbpb7 chbpb7 ckbpb7
+cpbpb7 cbcpb7 cccpb7 cdcpb7 chcpb7 cpcpb7 ccdpb7 ckdpb7 cpdpb7 ccepb7 chepb7 ckepb7
+cpepb7 ccfpb7 chfpb7 ckfpb7 cpfpb7 ccgpb7 chgpb7 ckgpb7 cchpb7 chhpb7 ckhpb7 ccipb7
+ckipb7 ccjpb7 ckjpb7 cckpb7 chkpb7 cclpb7 chlpb7 ccmpb7 chmpb7 ccnpb7 chnpb7 ccopb7
+ccppb7 chppb7 chqpb7 chrpb7 chspb7 chtpb7 chupb7 chvpb7 chwpb7 chxpb7 cbadc7 ccadc7
+cdadc7 chadc7 ckadc7 cpadc7 cbbdc7 ccbdc7 cdbdc7 chbdc7 ckbdc7 cpbdc7 cbcdc7 cccdc7
+cdcdc7 chcdc7 cpcdc7 ccddc7 ckddc7 cpddc7 ccedc7 chedc7 ckedc7 cpedc7 ccfdc7 chfdc7
+ckfdc7 cpfdc7 ccgdc7 chgdc7 ckgdc7 cchdc7 chhdc7 ckhdc7 ccidc7 ckidc7 ccjdc7 ckjdc7
+cckdc7 chkdc7 ccldc7 chldc7 ccmdc7 chmdc7 ccndc7 chndc7 ccodc7 ccpdc7 chpdc7 chqdc7
+chrdc7 chsdc7 chtdc7 chudc7 chvdc7 chwdc7 chxdc7 cbafc7 ccafc7 cdafc7 chafc7 ckafc7
+cpafc7 cbbfc7 ccbfc7 cdbfc7 chbfc7 ckbfc7 cpbfc7 cbcfc7 cccfc7 cdcfc7 chcfc7 cpcfc7
+ccdfc7 ckdfc7 cpdfc7 ccefc7 chefc7 ckefc7 cpefc7 ccffc7 chffc7 ckffc7 cpffc7 ccgfc7
+chgfc7 ckgfc7 cchfc7 chhfc7 ckhfc7 ccifc7 ckifc7 ccjfc7 ckjfc7 cckfc7 chkfc7 cclfc7
+chlfc7 ccmfc7 chmfc7 ccnfc7 chnfc7 ccofc7 ccpfc7 chpfc7 chqfc7 chrfc7 chsfc7 chtfc7
+chufc7 chvfc7 chwfc7 chxfc7 ckeic7 cbajc7 ccajc7 cdajc7 chajc7 ckajc7 cpajc7 cbbjc7
+ccbjc7 cdbjc7 chbjc7 ckbjc7 cpbjc7 cbcjc7 cccjc7 cdcjc7 chcjc7 cpcjc7 ccdjc7 ckdjc7
+cpdjc7 ccejc7 chejc7 ckejc7 cpejc7 ccfjc7 chfjc7 ckfjc7 cpfjc7 ccgjc7 chgjc7 ckgjc7
+cchjc7 chhjc7 ckhjc7 ccijc7 ckijc7 ccjjc7 ckjjc7 cckjc7 chkjc7 ccljc7 chljc7 ccmjc7
+chmjc7 ccnjc7 chnjc7 ccojc7 ccpjc7 chpjc7 chqjc7 chrjc7 chsjc7 chtjc7 chujc7 chvjc7
+chwjc7 chxjc7 cbalc7 ccalc7 cdalc7 chalc7 ckalc7 cpalc7 cbblc7 ccblc7 cdblc7 chblc7
+ckblc7 cpblc7 cbclc7 ccclc7 cdclc7 chclc7 cpclc7 ccdlc7 ckdlc7 cpdlc7 ccelc7 chelc7
+ckelc7 cpelc7 ccflc7 chflc7 ckflc7 cpflc7 ccglc7 chglc7 ckglc7 cchlc7 chhlc7 ckhlc7
+ccilc7 ckilc7 ccjlc7 ckjlc7 ccklc7 chklc7 ccllc7 chllc7 ccmlc7 chmlc7 ccnlc7 chnlc7
+ccolc7 ccplc7 chplc7 chqlc7 chrlc7 chslc7 chtlc7 chulc7 chvlc7 chwlc7 chxlc7 cbapc7
+ccapc7 cdapc7 chapc7 ckapc7 cpapc7 cbbpc7 ccbpc7 cdbpc7 chbpc7 ckbpc7 cpbpc7 cbcpc7
+cccpc7 cdcpc7 chcpc7 cpcpc7 ccdpc7 ckdpc7 cpdpc7 ccepc7 chepc7 ckepc7 cpepc7 ccfpc7
+chfpc7 ckfpc7 cpfpc7 ccgpc7 chgpc7 ckgpc7 cchpc7 chhpc7 ckhpc7 ccipc7 ckipc7 ccjpc7
+ckjpc7 cckpc7 chkpc7 cclpc7 chlpc7 ccmpc7 chmpc7 ccnpc7 chnpc7 ccopc7 ccppc7 chppc7
+chqpc7 chrpc7 chspc7 chtpc7 chupc7 chvpc7 chwpc7 chxpc7 cbadd7 ccadd7 cdadd7 chadd7
+ckadd7 cpadd7 cbbdd7 ccbdd7 cdbdd7 chbdd7 ckbdd7 cpbdd7 cbcdd7 cccdd7 cdcdd7 chcdd7
+cpcdd7 ccddd7 ckddd7 cpddd7 ccedd7 chedd7 ckedd7 cpedd7 ccfdd7 chfdd7 ckfdd7 cpfdd7
+ccgdd7 chgdd7 ckgdd7 cchdd7 chhdd7 ckhdd7 ccidd7 ckidd7 ccjdd7 ckjdd7 cckdd7 chkdd7
+ccldd7 chldd7 ccmdd7 chmdd7 ccndd7 chndd7 ccodd7 ccpdd7 chpdd7 chqdd7 chrdd7 chsdd7
+chtdd7 chudd7 chvdd7 chwdd7 chxdd7 cbafd7 ccafd7 cdafd7 chafd7 ckafd7 cpafd7 cbbfd7
+ccbfd7 cdbfd7 chbfd7 ckbfd7 cpbfd7 cbcfd7 cccfd7 cdcfd7 chcfd7 cpcfd7 ccdfd7 ckdfd7
+cpdfd7 ccefd7 chefd7 ckefd7 cpefd7 ccffd7 chffd7 ckffd7 cpffd7 ccgfd7 chgfd7 ckgfd7
+cchfd7 chhfd7 ckhfd7 ccifd7 ckifd7 ccjfd7 ckjfd7 cckfd7 chkfd7 cclfd7 chlfd7 ccmfd7
+chmfd7 ccnfd7 chnfd7 ccofd7 ccpfd7 chpfd7 chqfd7 chrfd7 chsfd7 chtfd7 chufd7 chvfd7
+chwfd7 chxfd7 ckeid7 cbajd7 ccajd7 cdajd7 chajd7 ckajd7 cpajd7 cbbjd7 ccbjd7 cdbjd7
+chbjd7 ckbjd7 cpbjd7 cbcjd7 cccjd7 cdcjd7 chcjd7 cpcjd7 ccdjd7 ckdjd7 cpdjd7 ccejd7
+chejd7 ckejd7 cpejd7 ccfjd7 chfjd7 ckfjd7 cpfjd7 ccgjd7 chgjd7 ckgjd7 cchjd7 chhjd7
+ckhjd7 ccijd7 ckijd7 ccjjd7 ckjjd7 cckjd7 chkjd7 ccljd7 chljd7 ccmjd7 chmjd7 ccnjd7
+chnjd7 ccojd7 ccpjd7 chpjd7 chqjd7 chrjd7 chsjd7 chtjd7 chujd7 chvjd7 chwjd7 chxjd7
+cbald7 ccald7 cdald7 chald7 ckald7 cpald7 cbbld7 ccbld7 cdbld7 chbld7 ckbld7 cpbld7
+cbcld7 cccld7 cdcld7 chcld7 cpcld7 ccdld7 ckdld7 cpdld7 cceld7 cheld7 ckeld7 cpeld7
+ccfld7 chfld7 ckfld7 cpfld7 ccgld7 chgld7 ckgld7 cchld7 chhld7 ckhld7 ccild7 ckild7
+ccjld7 ckjld7 cckld7 chkld7 cclld7 chlld7 ccmld7 chmld7 ccnld7 chnld7 ccold7 ccpld7
+chpld7 chqld7 chrld7 chsld7 chtld7 chuld7 chvld7 chwld7 chxld7 cbapd7 ccapd7 cdapd7
+chapd7 ckapd7 cpapd7 cbbpd7 ccbpd7 cdbpd7 chbpd7 ckbpd7 cpbpd7 cbcpd7 cccpd7 cdcpd7
+chcpd7 cpcpd7 ccdpd7 ckdpd7 cpdpd7 ccepd7 chepd7 ckepd7 cpepd7 ccfpd7 chfpd7 ckfpd7
+cpfpd7 ccgpd7 chgpd7 ckgpd7 cchpd7 chhpd7 ckhpd7 ccipd7 ckipd7 ccjpd7 ckjpd7 cckpd7
+chkpd7 cclpd7 chlpd7 ccmpd7 chmpd7 ccnpd7 chnpd7 ccopd7 ccppd7 chppd7 chqpd7 chrpd7
+chspd7 chtpd7 chupd7 chvpd7 chwpd7 chxpd7 cbade7 ccade7 cdade7 chade7 ckade7 cpade7
+cbbde7 ccbde7 cdbde7 chbde7 ckbde7 cpbde7 cbcde7 cccde7 cdcde7 chcde7 cpcde7 ccdde7
+ckdde7 cpdde7 ccede7 chede7 ckede7 cpede7 ccfde7 chfde7 ckfde7 cpfde7 ccgde7 chgde7
+ckgde7 cchde7 chhde7 ckhde7 ccide7 ckide7 ccjde7 ckjde7 cckde7 chkde7 cclde7 chlde7
+ccmde7 chmde7 ccnde7 chnde7 ccode7 ccpde7 chpde7 chqde7 chrde7 chsde7 chtde7 chude7
+chvde7 chwde7 chxde7 cbafe7 ccafe7 cdafe7 chafe7 ckafe7 cpafe7 cbbfe7 ccbfe7 cdbfe7
+chbfe7 ckbfe7 cpbfe7 cbcfe7 cccfe7 cdcfe7 chcfe7 cpcfe7 ccdfe7 ckdfe7 cpdfe7 ccefe7
+chefe7 ckefe7 cpefe7 ccffe7 chffe7 ckffe7 cpffe7 ccgfe7 chgfe7 ckgfe7 cchfe7 chhfe7
+ckhfe7 ccife7 ckife7 ccjfe7 ckjfe7 cckfe7 chkfe7 cclfe7 chlfe7 ccmfe7 chmfe7 ccnfe7
+chnfe7 ccofe7 ccpfe7 chpfe7 chqfe7 chrfe7 chsfe7 chtfe7 chufe7 chvfe7 chwfe7 chxfe7
+ckeie7 cbaje7 ccaje7 cdaje7 chaje7 ckaje7 cpaje7 cbbje7 ccbje7 cdbje7 chbje7 ckbje7
+cpbje7 cbcje7 cccje7 cdcje7 chcje7 cpcje7 ccdje7 ckdje7 cpdje7 cceje7 cheje7 ckeje7
+cpeje7 ccfje7 chfje7 ckfje7 cpfje7 ccgje7 chgje7 ckgje7 cchje7 chhje7 ckhje7 ccije7
+ckije7 ccjje7 ckjje7 cckje7 chkje7 cclje7 chlje7 ccmje7 chmje7 ccnje7 chnje7 ccoje7
+ccpje7 chpje7 chqje7 chrje7 chsje7 chtje7 chuje7 chvje7 chwje7 chxje7 cbale7 ccale7
+cdale7 chale7 ckale7 cpale7 cbble7 ccble7 cdble7 chble7 ckble7 cpble7 cbcle7 cccle7
+cdcle7 chcle7 cpcle7 ccdle7 ckdle7 cpdle7 ccele7 chele7 ckele7 cpele7 ccfle7 chfle7
+ckfle7 cpfle7 ccgle7 chgle7 ckgle7 cchle7 chhle7 ckhle7 ccile7 ckile7 ccjle7 ckjle7
+cckle7 chkle7 cclle7 chlle7 ccmle7 chmle7 ccnle7 chnle7 ccole7 ccple7 chple7 chqle7
+chrle7 chsle7 chtle7 chule7 chvle7 chwle7 chxle7 cbape7 ccape7 cdape7 chape7 ckape7
+cpape7 cbbpe7 ccbpe7 cdbpe7 chbpe7 ckbpe7 cpbpe7 cbcpe7 cccpe7 cdcpe7 chcpe7 cpcpe7
+ccdpe7 ckdpe7 cpdpe7 ccepe7 chepe7 ckepe7 cpepe7 ccfpe7 chfpe7 ckfpe7 cpfpe7 ccgpe7
+chgpe7 ckgpe7 cchpe7 chhpe7 ckhpe7 ccipe7 ckipe7 ccjpe7 ckjpe7 cckpe7 chkpe7 cclpe7
+chlpe7 ccmpe7 chmpe7 ccnpe7 chnpe7 ccope7 ccppe7 chppe7 chqpe7 chrpe7 chspe7 chtpe7
+chupe7 chvpe7 chwpe7 chxpe7 cdbcf7 ckfcf7 cbadf7 ccadf7 cdadf7 chadf7 ckadf7 cpadf7
+cbbdf7 ccbdf7 cdbdf7 chbdf7 ckbdf7 cpbdf7 cbcdf7 cccdf7 cdcdf7 chcdf7 cpcdf7 ccddf7
+ckddf7 cpddf7 ccedf7 chedf7 ckedf7 cpedf7 ccfdf7 chfdf7 ckfdf7 cpfdf7 ccgdf7 chgdf7
+ckgdf7 cchdf7 chhdf7 ckhdf7 ccidf7 ckidf7 ccjdf7 ckjdf7 cckdf7 chkdf7 ccldf7 chldf7
+ccmdf7 chmdf7 ccndf7 chndf7 ccodf7 ccpdf7 chpdf7 chqdf7 chrdf7 chsdf7 chtdf7 chudf7
+chvdf7 chwdf7 chxdf7 cbaff7 ccaff7 cdaff7 chaff7 ckaff7 cpaff7 cbbff7 ccbff7 cdbff7
+chbff7 ckbff7 cpbff7 cbcff7 cccff7 cdcff7 chcff7 cpcff7 ccdff7 ckdff7 cpdff7 cceff7
+cheff7 ckeff7 cpeff7 ccfff7 chfff7 ckfff7 cpfff7 ccgff7 chgff7 ckgff7 cchff7 chhff7
+ckhff7 cciff7 ckiff7 ccjff7 ckjff7 cckff7 chkff7 cclff7 chlff7 ccmff7 chmff7 ccnff7
+chnff7 ccoff7 ccpff7 chpff7 chqff7 chrff7 chsff7 chtff7 chuff7 chvff7 chwff7 chxff7
+cpegf7 ckeif7 cbajf7 ccajf7 cdajf7 chajf7 ckajf7 cpajf7 cbbjf7 ccbjf7 cdbjf7 chbjf7
+ckbjf7 cpbjf7 cbcjf7 cccjf7 cdcjf7 chcjf7 cpcjf7 ccdjf7 ckdjf7 cpdjf7 ccejf7 chejf7
+ckejf7 cpejf7 ccfjf7 chfjf7 ckfjf7 cpfjf7 ccgjf7 chgjf7 ckgjf7 cchjf7 chhjf7 ckhjf7
+ccijf7 ckijf7 ccjjf7 ckjjf7 cckjf7 chkjf7 ccljf7 chljf7 ccmjf7 chmjf7 ccnjf7 chnjf7
+ccojf7 ccpjf7 chpjf7 chqjf7 chrjf7 chsjf7 chtjf7 chujf7 chvjf7 chwjf7 chxjf7 cbalf7
+ccalf7 cdalf7 chalf7 ckalf7 cpalf7 cbblf7 ccblf7 cdblf7 chblf7 ckblf7 cpblf7 cbclf7
+ccclf7 cdclf7 chclf7 cpclf7 ccdlf7 ckdlf7 cpdlf7 ccelf7 chelf7 ckelf7 cpelf7 ccflf7
+chflf7 ckflf7 cpflf7 ccglf7 chglf7 ckglf7 cchlf7 chhlf7 ckhlf7 ccilf7 ckilf7 ccjlf7
+ckjlf7 ccklf7 chklf7 ccllf7 chllf7 ccmlf7 chmlf7 ccnlf7 chnlf7 ccolf7 ccplf7 chplf7
+chqlf7 chrlf7 chslf7 chtlf7 chulf7 chvlf7 chwlf7 chxlf7 cbapf7 ccapf7 cdapf7 chapf7
+ckapf7 cpapf7 cbbpf7 ccbpf7 cdbpf7 chbpf7 ckbpf7 cpbpf7 cbcpf7 cccpf7 cdcpf7 chcpf7
+cpcpf7 ccdpf7 ckdpf7 cpdpf7 ccepf7 chepf7 ckepf7 cpepf7 ccfpf7 chfpf7 ckfpf7 cpfpf7
+ccgpf7 chgpf7 ckgpf7 cchpf7 chhpf7 ckhpf7 ccipf7 ckipf7 ccjpf7 ckjpf7 cckpf7 chkpf7
+cclpf7 chlpf7 ccmpf7 chmpf7 ccnpf7 chnpf7 ccopf7 ccppf7 chppf7 chqpf7 chrpf7 chspf7
+chtpf7 chupf7 chvpf7 chwpf7 chxpf7
+]]):gmatch('%S+') do
+ FEUILLES[#FEUILLES+1]=f;FEUILLES_RANG[f]=#FEUILLES
+end
+-- Ajout : les rois et les nommes masques chez soi (bouton - d'une ligne
+-- d'Environs), un bit par feuille de la liste, 31 par nombre :
+-- UI:SAVE:PADUI:MOBS:MASQUE:<n>:B, garde dans la configuration du
+-- personnage. Le filtre Avec les masques les montre en gris, avec un +.
+local MASQUE='UI:SAVE:PADUI:MOBS:MASQUE:'
+function M:estMasque(i)
+ local v=math.floor(db(MASQUE..((i-1)//31)..':B'))
+ return (v>>((i-1)%31))&1==1
+end
+function M:poserMasque(i,oui)
+ local k=MASQUE..((i-1)//31)..':B'
+ local v=math.floor(db(k));local b=1<<((i-1)%31)
+ local n=oui and (v|b) or (v&~b)
+ if n~=v then setDbProp(k,n) end
+end
+-- Un roi a plusieurs feuilles (une par region, la 5e lettre) : on masque
+-- ou reaffiche toutes celles du meme nom de feuille.
+function M:masquer(index)
+ local entry=(M.vue or M.rows or {})[(M.page or 0)*SIZE+index+1]
+ local i=entry and entry.reference and entry.reference.index
+ if not i then return end
+ local f=FEUILLES[i];local groupe=f:sub(1,4)..f:sub(6)
+ local oui=not M:estMasque(i)
+ for j,g in ipairs(FEUILLES) do
+  if g:sub(1,4)..g:sub(6)==groupe then M:poserMasque(j,oui) end
+ end
+ M:scan();M:render()
+end
+-- Ajout : un roi ou un nomme est reconnu a son nom (catalogue de la
+-- guilde, avec ses feuilles). Le jeu n'ecrit jamais la feuille d'une
+-- creature dans SERVER:Entities:E<n>:P4 (network_connection.cpp) : seule
+-- la cible donne la sienne (getTargetSheet), et une creature hors catalogue
+-- n'est retenue que si sa feuille, vue en cible, est dans la liste.
+function M:referenceListe(name,feuille)
+ if rangPatrouille(name) then return {kind='named'} end
+ local ref=M:catalogReference(name)
+ local appris=M.byName and M.byName[name]
+ if not feuille or feuille=='' then feuille=appris and appris.sheet or '' end
+ local i=FEUILLES_RANG[(feuille:gsub('%.creature$',''))]
+ if ref then
+  for _,f in ipairs(ref.sheets or {}) do i=i or FEUILLES_RANG[f] end
+ elseif not i then return nil end
+ local masque=i~=nil and M:estMasque(i)
+ if masque and db('UI:SAVE:PADUI:MOBS:FILTER')~=1 then return nil end
+ local kind=ref and ref.kind or (FEUILLES[i]:sub(-1)=='7' and 'boss' or 'named')
+ ref=ref or {}
+ return {level=ref.level,force=ref.force or (kind=='boss' and 7 or 6),kind=kind,index=i,masque=masque}
+end
+-- Ajout : un boss d'event vu en cible (M:scan, M.evenements) passe avant
+-- les listes ; tout le reste par M:referenceListe d'origine (ci-dessus).
+local referenceDesListes=M.referenceListe
+function M:referenceListe(name,feuille)
+ local ev=M.evenements and M.evenements[name]
+ if ev then return {level=ev.level,force=ev.force,kind='boss',evenement=true} end
+ return referenceDesListes(self,name,feuille)
+end
+function M:patrouille()
+ local vue=false
+ for _,entry in ipairs(M.rows or {}) do if rangPatrouille(entry.name) then vue=true;break end end
+ if not vue then M.patrouilleMorts=nil;M.patrouilleDoute=nil;return end
+ local cible=clean(call(getTargetName) or ''):lower()
+ if not rangPatrouille(cible) or db('SERVER:TARGET:BARS:HP')>0 then M.patrouilleDoute=nil;return end
+ M.patrouilleMorts=M.patrouilleMorts or {}
+ if M.patrouilleMorts[cible] then return end
+ if M.patrouilleDoute~=cible then M.patrouilleDoute=cible;return end
+ M.patrouilleMorts[cible]=true;M.patrouilleDoute=nil
+ for _,entry in ipairs(M.rows) do
+  if rangPatrouille(entry.name) and not M.patrouilleMorts[entry.name:lower()] then M:aim(entry);return end
+ end
+end
+function M:autoTarget()
+ local present,new={},nil
+ -- Ajout : sans les Kirostas hors patrouille, caches dans la liste.
+ local liste=M:listeCiblable()
+ for _,entry in ipairs(liste) do
+  local name=entry.name
+  if name and name~='' then
+   present[name]=true
+   if not new and M.present and not M.present[name] then new=entry end
+  end
+ end
+ if not M.present then
+  -- Premier passage : on cible le premier de la liste.
+  new=liste[1]
+ end
+ M.present=present
+ -- Ajout : seulement si la case Ciblage auto est cochee.
+ if db('UI:SAVE:PADUI:MOBS:AUTO')~=1 then return end
+ M:patrouille()
+ if not new or not new.name or new.name=='' then return end
+ if clean(call(getTargetName) or '')==new.name then return end
+ M:aim(new)
+end
+-- Clic sur une ligne : cible la creature par son nom, comme la commande /tar.
+function M:target(index)
+ local entry=(M.vue or M.rows or {})[(M.page or 0)*SIZE+index+1]
+ if not entry or not entry.name or entry.name=='' then return end
+ -- Ajout : la ligne PATROUILLE vise le premier encore en vie, dans l'ordre.
+ if entry.patrouille then
+  local suivant
+  for _,e in ipairs(entry.patrouille) do
+   if not (M.patrouilleMorts or {})[(e.name or ''):lower()] then suivant=e;break end
+  end
+  entry=suivant or entry.patrouille[1]
+  if not entry then return end
+ end
+ M:aim(entry)
+end
+function M:turn(delta)M.page=(M.page or 0)+delta;M:render()end
+function M:sort()
+ setDbProp('UI:SAVE:PADUI:MOBS:SORT',(db('UI:SAVE:PADUI:MOBS:SORT')+1)%3)
+ M.page=0;M:render()
+end
+function M:filter()
+ setDbProp('UI:SAVE:PADUI:MOBS:FILTER',(db('UI:SAVE:PADUI:MOBS:FILTER')+1)%3)
+ M.page=0;M:tick(true)
+end
+function M:onActive()
+ setDbProp('UI:VARIABLES:ISACTIVE:PADUI_MOBS',1)
+ M:tick(true)
+end
+-- Ajout : annoncer un roi ou un nomme dans le canal de guilde (mode 3) ou
+-- d'equipe (mode 2), avec son niveau et le lieu ou l'on est (PadUILieux, en
+-- fin de fichier).
+local function dedans(z,x,y)
+ local n=#z;if n<6 then return false end
+ local oui,j=false,n-1
+ for i=1,n,2 do
+  local xi,yi,xj,yj=z[i],z[i+1],z[j],z[j+1]
+  if (yi>y)~=(yj>y) and x<(xj-xi)*(y-yi)/(yj-yi)+xi then oui=not oui end
+  j=i
+ end
+ return oui
+end
+function M:where()
+ local ok,x,y=pcall(getPlayerPos)
+ if not ok or type(x)~='number' or type(y)~='number' or not PadUILieux then return {} end
+ local L,out=PadUILieux,{}
+ for _,c in ipairs(L.continents) do if dedans(c.z,x,y) then out[#out+1]=c.n break end end
+ for _,r in ipairs(L.regions) do if dedans(r.z,x,y) then if r.n~=out[1] then out[#out+1]=r.n end break end end
+ local proche,ecart
+ for _,l in ipairs(L.lieux) do
+  if dedans(l.z,x,y) then out[#out+1]=l.n return out end
+  local d=(l.x-x)^2+(l.y-y)^2
+  if not ecart or d<ecart then proche,ecart=l,d end
+ end
+ -- Hors de tout lieu-dit : le plus proche, a moins de 600 m.
+ if proche and ecart<360000 then out[#out+1]='près de '..proche.n end
+ return out
+end
+function M:inTeam()
+ for i=0,7 do if db('SERVER:GROUP:'..i..':PRESENT')~=0 then return true end end
+ return false
+end
+function M:announce(index,mode)
+ local entry=(M.vue or M.rows or {})[(M.page or 0)*SIZE+index+1]
+ if not entry or not entry.name then return end
+ local quoi=entry.kind=='boss' and 'roi ' or (entry.kind=='named' and 'nommé ' or '')
+ local parts=entry.patrouille and {'patrouille de Kirosta'}
+  or {quoi..entry.name,'niv '..(entry.level and tostring(entry.level) or '?')}
+ -- Modifie : le niveau seulement si le roi a ete cible (clic) ; celui du
+ -- catalogue est un seul par nom, faux pour les autres fiches du meme roi.
+ if not entry.patrouille then parts[2]=entry.niveauClic and ('niv '..entry.niveauClic) or nil end
+ -- Ajout : un tas d'Ossements, sans "nommé", avec son roi s'il a ete examine.
+ if M.estOssements(entry.name) then parts[1]=M.texteOs(entry.name,entry.roiOs) end
+ for _,lieu in ipairs(M:where()) do parts[#parts+1]=lieu end
+ local message=table.concat(parts,', '):gsub('|','/')
+ -- Ajout : l'epee de chaque cote d'un roi ou d'un nomme.
+ if entry.kind=='boss' or entry.kind=='named' then message='⚔️ '..message..' ⚔️' end
+ pcall(runAH,nil,'talk','mode='..mode..'|text='..message)
+end
+function M:toggleAuto()
+ setDbProp('UI:SAVE:PADUI:MOBS:AUTO',db('UI:SAVE:PADUI:MOBS:AUTO')==1 and 0 or 1)
+ M:render()
+end
+-- Ajout : les annonces de rois (rouge) et de nommes (mauve) en couleur
+-- dans les fenetres de tchat, une fois par seconde, sur les dernieres lignes.
+local TCHATS = {'ui:interface:main_chat:content:cb:guild:text_list',
+ 'ui:interface:main_chat:content:cb:team:text_list',
+ 'ui:interface:main_chat:content:cb:text_list',
+ 'ui:interface:main_chat:content:cb:user:text_list',
+ 'ui:interface:guild_chat:content:cb:text_list',
+ 'ui:interface:team_chat:content:cb:text_list'}
+-- L'epee sans son selecteur d'emoji (U+FE0F), que le serveur peut retirer ;
+-- l'onglet Utilisateur du tchat (user) recoit aussi la guilde (26/10).
+local EPEE='⚔'
+function M:colorer()
+ M.colores=M.colores or {}
+ for _,path in ipairs(TCHATS) do
+  local list=getUI(path)
+  local n=list and tonumber(list.childrenNb) or 0
+  for i=math.max(0,n-12),n-1 do
+   pcall(function()
+    local vt=list:getChild(i):find('text')
+    if not vt then return end
+    local t=tostring(vt.text or '')
+    if t=='' or M.colores[path..t] or not t:find(EPEE,1,true) then return end
+    local c=(t:find(EPEE..'[^ ]* roi ') and '@{F33F}') or (t:find(EPEE..'[^ ]* nommé ') and '@{C8FF}')
+    if not c then return end
+    vt.text_format=c..t
+    M.colores[path..t]=true
+   end)
+  end
+ end
+end
+function M:colorerTick()
+ local now=nltime.getLocalTime()
+ if M.colorerLast and now>=M.colorerLast and now-M.colorerLast<1000 then return end
+ M.colorerLast=now
+ M:colorer()
+end
+function M:start()
+ -- Ajout : recolorer les annonces, meme fenetre Environs fermee.
+ local root=getUI(ROOT)
+ if root then pcall(removeOnDbChange,root,'@UI:VARIABLES:CURRENT_SERVER_TICK')
+  addOnDbChange(root,'@UI:VARIABLES:CURRENT_SERVER_TICK','PadUIMobs:colorerTick()') end
+ M:loadCache()
+ PadUI:setText('ui:interface:gestion_windows:inventory:padui_mobs:text',M:words().title)
+ M:tick(true)
+end
+
+-- Ajout : les lieux du jeu (lmconts.packed et place_words_fr.txt du client),
+-- pour dire ou est un roi. Fabrique par construire.py, ne pas modifier.
+PadUILieux={
+continents={
+ {n="Gouffre d'Ichor",z={786,-9743,474,-10400,483,-11320,962,-11318,1605,-11041,1611,-9747}},
+ {n="Landes corrompues",z={16053,-9367,12370,-9337,12423,-12205,15903,-12157}},
+ {n="Désert Ardent",z={15782,-23747,15753,-27138,20409,-27083,20376,-23779}},
+ {n="Désert Ardent",z={20876,-25174,20903,-27092,23305,-27145,23288,-25236}},
+ {n="continent de la Kitinière",z={1730,-16275,1725,-17469,2977,-17447,2940,-16277}},
+ {n="Sommet Verdoyant",z={37,218,50,-2427,1247,-5287,2904,-5813,3329,-7843,6461,-7966,6004,200}},
+ {n="Terres Anciennes",z={14055,-125,13949,-1674,18807,-1709,18807,-125}},
+ {n="Ile Matis",z={114,-5285,97,-7450,2789,-7996,2719,-5972}},
+ {n="Nexus Mineur",z={7807,-6556,7803,-7665,8647,-8664,10900,-8659,10909,-8017,9769,-6068,8797,-6055}},
+ {n="Route des Ombres",z={5434,-9423,5275,-16320,5282,-16983,7204,-16983,7204,-16469,7372,-12952,7368,-12300,6247,-9434}},
+ {n="Sources Interdites",z={3046,-9641,2519,-10224,2446,-10941,3011,-11437,3549,-11401,3901,-10753,3901,-10224,3778,-9627}},
+ {n="Terres Abandonnées",z={633,-13098,120,-13342,125,-14068,472,-14825,1902,-15854,2560,-15852,3051,-15359,3059,-14721,2890,-13758,2413,-13100}},
+ {n="Aeden Aqueous",z={13560,-29233,13410,-34980,19676,-34971,20389,-29233}},
+ {n="Terres Anciennes",z={20791,-29118,20799,-31036,27514,-31063,27505,-29127}},
+ {n="Aeden Aqueous",z={20625,-32668,20537,-35220,23494,-35202,23424,-32826}},
+ {n="Pays Malade",z={6644,-1268,6639,-3832,9279,-4167,9838,-5756,12795,-5760,12619,-498}},
+ {n="Route d’Oflovak",z={13630,-3229,13594,-5218,19068,-5306,19050,-3229}},
+ {n="Ile Zoraï",z={6889,-4078,7074,-5767,8913,-5750,9221,-4896,8975,-4174}},
+},
+regions={
+ {n="Gouffre d'Ichor",z={800,-9760,480,-10402,489,-11310,961,-11308,1598,-11034,1599,-9760}},
+ {n="Lieu de repos dAnlor Winn",z={13446,-9596,12954,-9596,12954,-10080,13445,-10081}},
+ {n="Début de l'effondrement",z={12819,-10080,12826,-10344,12852,-10533,13192,-10842,13440,-11008,13548,-10869,13762,-10803,13914,-10828,13987,-10913,14086,-10916,14133,-10844,14158,-10762,14252,-10698,14335,-10725,14371,-10645,14448,-10568,14580,-10476,14602,-10388,14576,-10319,14481,-10234,14510,-10044,14402,-9921,14190,-9919,13939,-10226,13449,-10240,13450,-10080}},
+ {n="Plaines lacérées",z={14158,-10763,14133,-10844,14086,-10916,13987,-10914,13914,-10828,13762,-10804,13548,-10870,13440,-11009,13440,-11207,13066,-11207,12766,-11427,12815,-11801,13056,-12032,13721,-12034,13884,-11777,13885,-11548,14107,-11535,14134,-11656,14312,-11676,14403,-11717,14357,-11598,14280,-11519,14282,-11370,14265,-11295,14390,-11176,14438,-11087,14477,-11083,14479,-11007,14448,-10949,14387,-10916,14335,-10725,14252,-10698}},
+ {n="Champs de décomposition",z={14627,-10967,14477,-11083,14438,-11087,14390,-11176,14265,-11294,14282,-11369,14280,-11519,14357,-11598,14403,-11717,14721,-11715,14875,-11869,14920,-12117,15093,-12153,15305,-12154,15457,-12121,15513,-12010,15691,-11851,15690,-11571,15486,-11530,15354,-11439,15362,-11360,15327,-11203,15362,-11040,15338,-11079,15260,-11107,15144,-11066,15106,-11077,15089,-10991,15013,-10949,14903,-10929}},
+ {n="Pépinière du mal",z={15185,-9745,15185,-10243,15040,-10242,14693,-10140,14494,-9946,14402,-9921,14510,-10045,14481,-10234,14576,-10320,14602,-10388,14580,-10476,14448,-10568,14371,-10645,14335,-10725,14387,-10916,14448,-10949,14479,-11006,14477,-11083,14626,-10967,14903,-10929,15014,-10949,15088,-10989,15106,-11077,15144,-11066,15260,-11107,15338,-11079,15362,-11040,15361,-10589,15482,-10528,15525,-10365,15528,-10233,15661,-10120,15843,-10102,15843,-9737}},
+ {n="Secret interdit",z={15680,-11040,15360,-11040,15360,-11360,15681,-11360}},
+ {n="Dune Impériale",z={18168,-23956,18150,-24869,18094,-25010,18085,-25435,18228,-25427,18240,-25470,18488,-25510,18565,-25477,18569,-25413,18596,-25406,18595,-25363,18548,-25272,18556,-25204,18596,-25175,18591,-25075,18616,-25073,18663,-25035,18686,-24947,18741,-24974,18787,-24913,18839,-24881,19058,-24837,19082,-24806,19138,-24803,19149,-24709,19242,-24636,19361,-24402,19426,-24376,19490,-24326,19621,-23833,18377,-23830}},
+ {n="Oasis d'Oflovak",z={17600,-24160,17600,-24554,17464,-24743,17444,-25546,17408,-25893,17662,-25857,17666,-25752,17700,-25762,17700,-25656,17738,-25703,17762,-25697,17772,-25598,17795,-25596,17804,-25548,17786,-25525,17790,-25501,17827,-25466,17828,-25444,17940,-25461,18087,-25445,18096,-25009,18160,-24868,18170,-24159}},
+ {n="Tours de Frahar",z={16959,-24477,16797,-24640,16794,-24822,16840,-25176,16695,-25496,16635,-25762,16637,-26032,16772,-26021,16772,-25992,16785,-25985,16798,-25990,16796,-26017,16901,-26059,16989,-26058,17029,-26040,17026,-25958,17149,-25936,17155,-25708,17166,-25729,17172,-26023,17216,-26033,17280,-26019,17313,-25943,17344,-25919,17359,-25859,17385,-25852,17409,-25890,17446,-25545,17466,-24745,17602,-24552,17602,-24319,17279,-24319}},
+ {n="Mines de Sciure",z={20321,-24621,20071,-24704,19971,-24775,19958,-24809,19967,-24842,19934,-24829,19902,-24841,19872,-24802,19828,-24791,19775,-24831,19764,-24870,19781,-24899,19829,-24924,19812,-24940,19747,-24916,19707,-24938,19704,-24974,19625,-24994,19577,-25029,19575,-25085,19517,-25122,19484,-25112,19398,-25159,19397,-25190,19454,-25214,19451,-25248,19418,-25218,19339,-25219,19325,-25255,19325,-25394,19169,-25498,19151,-25564,19169,-25630,19088,-25797,19062,-25888,19101,-25942,19198,-25968,19345,-25930,19443,-25954,19440,-25968,19318,-25953,19230,-25994,19234,-26048,19520,-26084,20002,-26088,20322,-25593}},
+ {n="Dunes de l'Exil",z={16001,-24001,15841,-24479,15839,-24962,16003,-25277,16001,-25997,16320,-26017,16319,-26042,16504,-26061,16546,-26052,16553,-26027,16641,-26030,16642,-25761,16702,-25493,16844,-25175,16799,-24820,16801,-24642,16960,-24480,16960,-24162,16367,-23858}},
+ {n="Dunes Sauvages",z={19070,-25980,19007,-26016,18920,-26016,18874,-26082,18821,-26053,18693,-26089,18683,-26189,18599,-26245,18578,-26358,18418,-26452,18498,-26523,18490,-26536,18386,-26466,18294,-26559,18183,-26557,18167,-26528,18072,-26558,17919,-26560,17921,-26734,18080,-26788,18080,-27040,20317,-27035,20315,-26400,20004,-26081,19522,-26082,19233,-26046,19239,-26077,19219,-26080,19198,-26032,19144,-25994,19120,-26014}},
+ {n="Canyon Interdit",z={19614,-23840,19510,-24179,19498,-24318,19432,-24318,19379,-24377,19262,-24369,19285,-24443,19277,-24521,19193,-24587,19193,-24608,19236,-24614,19227,-24636,19199,-24636,19141,-24708,19068,-24695,19059,-24743,19104,-24792,18994,-24828,18932,-24808,18867,-24861,18820,-24845,18719,-24935,18697,-24899,18696,-24787,18651,-24808,18636,-24991,18576,-25035,18508,-25238,18606,-25754,18776,-26095,18913,-26094,18935,-26025,19031,-26032,19150,-26012,19215,-26088,19241,-26096,19308,-25986,19494,-25987,19491,-25936,19328,-25908,19195,-25956,19100,-25914,19110,-25814,19150,-25802,19174,-25644,19232,-25670,19240,-25611,19181,-25533,19331,-25398,19339,-25224,19455,-25252,19457,-25212,19404,-25190,19406,-25160,19521,-25128,19578,-25088,19600,-25024,19705,-24977,19710,-24935,19804,-24940,19809,-24972,19836,-24964,19832,-24916,19784,-24896,19772,-24849,19830,-24794,19902,-24842,19935,-24831,19968,-24843,19962,-24808,20110,-24691,20320,-24629,20331,-23819}},
+ {n="Couloir Brûlé",z={17826,-25444,17788,-25499,17801,-25552,17792,-25591,17755,-25596,17752,-25693,17697,-25652,17695,-25753,17664,-25751,17658,-25854,17610,-25851,17596,-25815,17536,-25829,17526,-25862,17409,-25892,17405,-25802,17339,-25802,17346,-25914,17319,-25916,17286,-25948,17273,-26007,17201,-26013,17173,-25722,17145,-25694,17144,-25933,17024,-25944,17017,-26031,16897,-26053,16867,-26045,16873,-25980,16832,-25938,16800,-25950,16787,-25979,16625,-26015,16622,-25914,16593,-25912,16581,-26020,16560,-26023,16547,-25994,16490,-26000,16496,-26052,16392,-26038,16338,-26046,16343,-26008,15999,-25998,16002,-26881,17918,-26880,17920,-26564,18298,-26563,18393,-26485,18486,-26549,18509,-26522,18434,-26464,18600,-26363,18608,-26251,18696,-26194,18697,-26095,18776,-26090,18617,-25758,18561,-25476,18528,-25467,18487,-25507,18365,-25470,18241,-25469,18209,-25395,18133,-25333,18108,-25335,18109,-25432,17953,-25444,17942,-25459,17915,-25443}},
+ {n="Ile Fyros",z={23218,-27066,23226,-25904,22884,-25268,20945,-25265,20968,-26919,21593,-27057}},
+ {n="Kitinière",z={1753,-16292,1746,-17445,2967,-17438,2937,-16283}},
+ {n="Bosquet de la Confusion",z={5436,-320,3799,-313,3605,-1210,3760,-1346,3753,-1370,3785,-1403,3822,-1402,3854,-1423,3905,-1472,3930,-1526,3989,-1538,4040,-1607,4162,-1672,4159,-1700,4206,-1757,4225,-1755,4386,-1900,5434,-1895}},
+ {n="Source Cachée",z={1864,-286,302,-297,319,-2061,1268,-2080,1352,-2051,1476,-1957,1546,-1973,1604,-1956,1694,-2046,1813,-2065,1887,-2040,1902,-1894,1970,-1874,2007,-1882,2065,-1854,2061,-1795,2186,-1805,2209,-1778,2222,-1636,2272,-1631,2370,-1506,2364,-1403,2392,-1295,2524,-1212}},
+ {n="Masure de l'Hérétique",z={6217,-6568,5744,-6324,5738,-6288,5679,-6262,5632,-6274,5548,-6220,5467,-6244,5321,-6242,5321,-6275,5199,-6265,5191,-6280,5076,-6315,5049,-6308,4730,-6447,4727,-7884,6241,-7886}},
+ {n="Marais Supérieur",z={4518,-5919,4464,-5781,4426,-5749,4197,-5413,4104,-5417,4023,-5344,4027,-5311,3812,-5112,3676,-4938,3260,-5039,3359,-6929,4620,-6999,4664,-6225}},
+ {n="Tertre de la Dissidence",z={2531,-1213,2398,-1291,2366,-1400,2364,-1503,2279,-1574,2274,-1622,2220,-1627,2181,-1787,2063,-1795,2071,-1854,2014,-1881,1903,-1888,1879,-1942,1885,-2027,1819,-2057,1783,-2038,1711,-2040,1621,-1942,1555,-1972,1484,-1958,1358,-2048,1272,-2080,2017,-2980,3009,-2780,3092,-2729,3103,-2702,3137,-2703,3188,-2673,3210,-2684,3227,-2650,3296,-2622,3360,-2565,3538,-2549,3590,-2585,3660,-2570,3663,-2538,4397,-1900,4235,-1753,4215,-1754,4168,-1698,4172,-1672,4097,-1621,4083,-1627,4044,-1576,4014,-1568,3998,-1534,3942,-1522,3918,-1472,3865,-1421,3832,-1400,3797,-1400,3763,-1368,3772,-1345,3612,-1204}},
+ {n="Jardin Majestueux",z={3872,-2561,3743,-2456,3653,-2536,3651,-2569,3581,-2584,3530,-2548,3350,-2563,3286,-2621,3217,-2648,3201,-2681,3179,-2670,3128,-2700,3092,-2699,3084,-2727,3000,-2776,3326,-4491,4382,-4863,4446,-4854,4571,-4882,4641,-4862,4675,-4901,4782,-4951,5285,-4795,4979,-2864}},
+ {n="Jardin Fugace",z={4642,-4860,4572,-4881,4446,-4853,4386,-4861,4258,-4816,3790,-4820,3704,-4988,3812,-5115,4026,-5311,4023,-5344,4104,-5418,4197,-5414,4425,-5753,4461,-5782,4507,-5901,4922,-6325,4958,-6348,5049,-6310,5077,-6316,5191,-6281,5199,-6266,5322,-6277,5324,-6243,5467,-6246,5547,-6221,5632,-6275,5679,-6263,5737,-6288,5741,-6326,5945,-6424,6288,-6483,6255,-5550,4679,-4898}},
+ {n="Bois d'Almati",z={14175,-387,14160,-1540,15302,-1520,15291,-389}},
+ {n="Camp de Dante",z={15832,-460,15838,-1441,16507,-1441,16507,-441}},
+ {n="Île de l'Anniversaire",z={16937,-299,16933,-1461,18420,-1465,18416,-290}},
+ {n="Ile Matis",z={2628,-6087,270,-5489,252,-7354,2672,-7777}},
+ {n="Nexus",z={8793,-6068,7820,-6569,7816,-7665,8647,-8651,10896,-8651,10887,-7995,9778,-6077}},
+ {n="Porte des Vents",z={5441,-9433,5441,-10880,5761,-12000,5888,-12000,5938,-11985,6010,-11998,6056,-11981,6140,-12019,6341,-11988,6401,-12000,6398,-11047,6245,-9442}},
+ {n="Forêt Insaisissable",z={5600,-12000,5600,-12480,5759,-12809,5759,-13275,5920,-13600,6051,-13599,6078,-13626,6333,-13610,6343,-13587,6430,-13574,6494,-13591,6561,-13578,6720,-13600,6880,-13120,7360,-12960,7360,-12320,6720,-12000,6400,-11999,6341,-11986,6141,-12018,6055,-11980,6011,-11996,5938,-11984,5888,-11998}},
+ {n="Porte de l'Obscurité",z={5920,-13600,5920,-14560,6080,-15520,6400,-15680,6400,-15840,6524,-15869,6662,-15852,6695,-15866,6880,-15840,6880,-14400,6720,-13600,6560,-13576,6494,-13590,6431,-13573,6342,-13585,6332,-13609,6108,-13622,6051,-13597}},
+ {n="La Fosse aux Epreuves",z={5920,-15680,5282,-16320,5290,-16969,7200,-16960,7200,-16480,6880,-15840,6696,-15863,6618,-15849,6524,-15866,6400,-15840,6400,-15680}},
+ {n="Sources Interdites",z={3130,-9685,2559,-10244,2559,-10880,3041,-11364,3516,-11362,3842,-10715,3842,-10240,3681,-9681}},
+ {n="Terre de la Continuité",z={156,-13440,156,-14080,482,-14720,796,-15040,1177,-15022,1249,-15004,1365,-14688,1421,-14596,1461,-14567,1631,-14596,1763,-14589,1855,-14551,1790,-14413,1761,-14245,1727,-14146,1725,-14102,1778,-13892,1756,-13770,1662,-13774,1579,-13755,1599,-13440,1276,-13120,636,-13120,316,-13280}},
+ {n="Cité Engloutie",z={1760,-13120,1600,-13280,1606,-13501,1597,-13675,1580,-13741,1584,-13754,1665,-13774,1762,-13767,1782,-13895,1729,-14104,1734,-14148,1794,-14421,1858,-14553,2036,-14572,2144,-14531,2234,-14561,2426,-14517,2659,-14559,2880,-14560,2880,-13760,2400,-13120}},
+ {n="Profondeurs Interdites",z={1463,-14566,1424,-14594,1372,-14675,1254,-15004,1279,-15360,1919,-15840,2559,-15840,3039,-15360,3039,-14720,2719,-14560,2427,-14517,2236,-14561,2144,-14529,2036,-14571,1856,-14549,1767,-14587,1707,-14594}},
+ {n="Lagons de Loria",z={19873,-30039,19248,-29555,18870,-29419,18060,-29414,17405,-29586,17088,-29898,17088,-30413,18844,-30426,18857,-31861,19024,-32186,19534,-32169,19702,-31205,20018,-30739,20027,-30220}},
+ {n="Vents du Songe",z={16820,-29736,15016,-29740,14699,-30048,14532,-30369,14540,-30893,15350,-31526,15860,-31535,16490,-31038,16820,-30730}},
+ {n="Plages d'Abondance",z={15218,-31504,13748,-31487,13744,-32970,14219,-33295,15209,-33286}},
+ {n="Source",z={14540,-33418,14382,-33740,14391,-34884,16177,-34888,16173,-34373,15843,-34228,15689,-33753,15522,-33594,15033,-33418}},
+ {n="Ile Enchantée",z={18566,-33436,17920,-33441,17439,-33600,17112,-33750,16960,-34240,16953,-34731,17277,-34885,17769,-34885,18249,-34731,18575,-34555}},
+ {n="Lac de la Liberté",z={17683,-31014,17664,-31211,17618,-31376,17513,-31570,17639,-31698,17721,-31726,17771,-31792,17735,-31917,17517,-31947,17364,-32029,17385,-32100,17321,-32138,17295,-32227,17258,-32233,17210,-32158,17118,-32134,17117,-32089,17090,-32090,17020,-32143,16969,-32202,16915,-32193,16902,-32130,16774,-32067,16802,-32000,16740,-31983,16715,-31992,16617,-31940,16610,-31915,16566,-31906,16523,-31924,16455,-31850,16544,-31813,16526,-31772,16484,-31756,16472,-31691,16445,-31683,16340,-31579,16021,-31559,15727,-31659,15307,-31949,15334,-33476,15728,-33659,15848,-33747,16277,-33369,16424,-33333,16418,-33260,16442,-33240,16511,-33251,16522,-33219,16600,-33208,16652,-33362,16946,-33612,17439,-33599,17776,-33459,18600,-33292,18637,-32470,18577,-30860,18410,-30706,18033,-30699}},
+ {n="Chutes de la Rosée",z={16334,-31580,16403,-31633,16444,-31687,16470,-31692,16481,-31760,16524,-31774,16542,-31812,16451,-31849,16523,-31928,16566,-31909,16608,-31916,16617,-31941,16714,-31993,16741,-31985,16760,-32006,16795,-32002,16772,-32067,16869,-32115,16909,-32201,16974,-32207,17023,-32147,17091,-32094,17115,-32092,17115,-32137,17208,-32161,17257,-32237,17297,-32230,17324,-32140,17389,-32101,17368,-32030,17520,-31949,17739,-31919,17777,-31792,17724,-31725,17639,-31694,17517,-31570,17620,-31377,17666,-31210,17687,-31016,17752,-30923,17576,-30766,17385,-30733,17072,-30726}},
+ {n="Eau du Repos",z={16276,-33367,15847,-33743,16002,-34239,16471,-34365,16645,-34341,16926,-34074,16946,-33612,16654,-33360,16601,-33207,16515,-33218,16507,-33245,16442,-33238,16412,-33256,16422,-33332}},
+ {n="Ilôt tryker 1",z={21063,-29400,21057,-29963,21785,-29963,21787,-29395}},
+ {n="Ilôt tryker 2",z={22033,-29401,22029,-30277,22755,-30281,22746,-29405}},
+ {n="Ilôt tryker 3",z={22997,-29401,22997,-30277,24352,-30263,24343,-29405}},
+ {n="Lac D'Olkern",z={24761,-29551,24761,-30593,25791,-30602,25778,-29564}},
+ {n="Ilôt tryker 5",z={26209,-29383,26205,-30431,27221,-30439,27234,-29388}},
+ {n="Ile Tryker",z={20794,-32951,20787,-34129,20951,-34740,21110,-34899,23215,-34896,23223,-33423,23055,-33109,22560,-32938}},
+ {n="Bosquet de l'Ombre",z={9600,-4440,9597,-4958,9761,-5121,10084,-5283,11209,-5597,12316,-5604,12318,-4484,12160,-4165,12000,-4000,11583,-4000,11520,-3935,11520,-3905,11455,-3840,11105,-3840,11040,-3903,11040,-3933,10974,-4000,10946,-4000,10879,-4066,10879,-4098,10820,-4160,10465,-4160,10400,-4096,10377,-4007,10142,-4002,10081,-4066,10080,-4161,10160,-4259,10105,-4284,10099,-4364,9999,-4373,9920,-4320,9760,-4320}},
+ {n="Cités de l'Intuition",z={8475,-3165,8510,-3202,8609,-3202,8637,-3239,8637,-3559,8575,-3577,8575,-3611,8637,-3645,8616,-3811,8477,-3839,8480,-4001,9439,-4000,9439,-4320,9599,-4320,9599,-4440,9759,-4320,9917,-4321,9998,-4373,10098,-4363,10105,-4284,10160,-4258,10079,-4160,10080,-4066,10141,-4003,10376,-4008,10445,-3933,10399,-3840,10399,-3742,10334,-3680,10299,-3678,10239,-3571,10239,-3384,10175,-3360,9497,-3360,9439,-3200,9333,-3200,9278,-3156,9278,-3104,9212,-3040,9182,-3040,9118,-2983,9119,-2941,9063,-2879,8838,-2901,8802,-2832,8802,-2786,8746,-2738,8748,-2701,8800,-2657,8845,-2663,8840,-2627,8800,-2626,8801,-2559,8520,-2560,8478,-2605}},
+ {n="Bosquet Vierge",z={9923,-3200,9923,-3302,9876,-3361,10179,-3361,10243,-3385,10243,-3573,10304,-3678,10338,-3680,10404,-3743,10403,-3840,10448,-3932,10380,-4007,10403,-4096,10468,-4160,10824,-4160,10883,-4098,10883,-4066,10950,-4000,10978,-4000,11044,-3933,11044,-3904,11109,-3841,11457,-3840,11523,-3906,11522,-3936,11586,-4001,12006,-4000,12168,-3351,12166,-2560,11686,-2720,11590,-2720,11523,-2786,11523,-2880,11465,-2920,11427,-2913,11428,-2880,11266,-2880,11203,-2944,11203,-3200,11142,-3247,11113,-3248,11094,-3200,10950,-3200,10884,-3136,10886,-3040,10821,-2881,10468,-2880,10403,-2821,10403,-2776,10349,-2719,10243,-2720,10243,-2880,10162,-2960,10108,-2973,10109,-3014}},
+ {n="Vide",z={9922,-1759,9760,-1920,9760,-2333,9807,-2345,9828,-2400,10012,-2400,10054,-2431,10079,-2494,10139,-2507,10146,-2560,10173,-2559,10239,-2620,10240,-2720,10345,-2719,10399,-2775,10399,-2821,10465,-2881,10817,-2881,10881,-3040,10881,-3137,10946,-3200,11090,-3200,11110,-3248,11139,-3248,11200,-3200,11200,-2945,11262,-2880,11425,-2880,11423,-2913,11462,-2921,11520,-2880,11520,-2786,11586,-2721,11680,-2720,12160,-2560,12160,-1603,12000,-1440,12000,-1190,11680,-1189,11680,-1441,11045,-1442}},
+ {n="Havre de Pureté",z={8956,-1920,8942,-2182,8889,-2241,8808,-2253,8797,-2627,8838,-2627,8840,-2663,8797,-2657,8744,-2701,8741,-2737,8799,-2786,8798,-2833,8835,-2901,9059,-2880,9116,-2942,9116,-2985,9175,-3040,9209,-3041,9275,-3106,9275,-3159,9328,-3200,9436,-3200,9493,-3360,9870,-3360,9916,-3302,9916,-3200,10101,-3014,10100,-2973,10155,-2960,10236,-2880,10236,-2620,10169,-2559,10142,-2560,10135,-2507,10076,-2494,10050,-2431,10007,-2400,9824,-2400,9803,-2345,9756,-2333,9756,-1920}},
+ {n="Noeud de la Démence",z={6873,-1597,6880,-2721,7518,-3524,8160,-3841,8478,-3840,8617,-3812,8640,-3642,8578,-3612,8577,-3578,8639,-3559,8638,-3239,8611,-3201,8512,-3201,8476,-3165,8480,-2605,8520,-2561,8801,-2562,8814,-2252,8893,-2242,8947,-2182,8960,-1920,8800,-1920,8800,-1760,8960,-1760,8962,-1440,8798,-1278,7680,-1277}},
+ {n="Route d’Oflovak – Jungle",z={13923,-3527,13923,-4803,18723,-4803,18723,-3522}},
+ {n="Ile Zoraï",z={6942,-4088,7100,-5733,8886,-5698,9186,-4888,8957,-4211}},
+},
+lieux={
+ {n="Centre de Recherche de la Montée de Sève Ouest",x=888,y=-10317,z={951,-10271,859,-10249,833,-10298,822,-10368,881,-10385,934,-10378,954,-10321}},
+ {n="Atelier de la Montée de Sève Est",x=1202,y=-10477,z={1238,-10417,1150,-10419,1141,-10499,1202,-10537,1262,-10494}},
+ {n="Forteresse de la Porte du Nexus",x=703,y=-10800,z={747,-10737,650,-10749,644,-10842,708,-10864,761,-10817}},
+ {n="Montagne Sacrée",x=1365,y=-10167,z={1340,-10261,1375,-10266,1469,-10170,1457,-10129,1417,-10108,1397,-10076,1320,-10069,1276,-10092,1261,-10195,1275,-10228}},
+ {n="Guet de la Montée de Sève",x=1041,y=-10479,z={1101,-10248,1061,-10247,996,-10278,973,-10356,973,-10449,995,-10496,975,-10674,987,-10698,1025,-10711,1066,-10708,1094,-10687,1087,-10505,1106,-10472,1087,-10393}},
+ {n="Temple Maudit",x=1359,y=-10720,z={1399,-10579,1293,-10580,1298,-10868,1360,-10852,1419,-10870,1430,-10853,1430,-10788,1410,-10755,1431,-10712,1430,-10622}},
+ {n="Arène sanglante",x=14401,y=-10404,z={14413,-10299,14387,-10298,14308,-10375,14307,-10402,14341,-10441,14347,-10490,14372,-10507,14423,-10510,14487,-10457,14495,-10431,14491,-10379,14434,-10336}},
+ {n="Pyr",x=18694,y=-24468,z={18994,-24380,18939,-24348,18927,-24304,18903,-24282,18818,-24293,18688,-24364,18654,-24365,18626,-24344,18613,-24272,18525,-24279,18500,-24361,18531,-24369,18524,-24393,18425,-24411,18388,-24503,18407,-24593,18520,-24662,18601,-24662,18703,-24633,18730,-24663,18808,-24652,18939,-24539,18999,-24444}},
+ {n="Poste d'Échange de la Combustion",x=18313,y=-25334,z={18319,-25294,18269,-25295,18260,-25336,18284,-25373,18363,-25365,18362,-25326}},
+ {n="Vallée des Empereurs",x=19099,y=-24020,z={18853,-23885,18894,-23911,18891,-24010,18906,-24070,18886,-24143,18897,-24150,18977,-24153,18995,-24177,19056,-24193,19306,-24176,19346,-24057,19335,-24022,19191,-24029,19121,-24130,19069,-24133,19016,-24112,18926,-24002,18937,-23927,18988,-23886,18989,-23866,18854,-23848}},
+ {n="Quatre Chemins",x=18181,y=-24690,z={18184,-24623,18134,-24641,18113,-24704,18147,-24739,18197,-24756,18245,-24722,18248,-24673,18221,-24637}},
+ {n="Col aux Canyons",x=18458,y=-25079,z={18585,-24959,18497,-24940,18439,-24974,18362,-25096,18291,-25101,18254,-25160,18263,-25184,18318,-25216,18561,-25204,18561,-25186,18595,-25173,18586,-25082,18609,-25072,18585,-25049,18627,-25042,18628,-25018,18646,-25044,18663,-25020,18651,-24969,18620,-24983}},
+ {n="Ferme du Lac du Nord",x=17673,y=-24559,z={17685,-24518,17647,-24523,17623,-24568,17642,-24601,17723,-24567,17722,-24525}},
+ {n="Poste d'Échange du Lac du Nord",x=17993,y=-24586,z={17990,-24545,17949,-24562,17934,-24612,17984,-24626,18042,-24619,18052,-24585}},
+ {n="Atelier du Couloir aux Ecorces",x=18008,y=-25043,z={18070,-24980,18036,-24976,18006,-25037,17938,-25043,17939,-25110,18070,-25110}},
+ {n="Poste Frontière Ouest de la Combustion",x=17490,y=-25682,z={17526,-25621,17444,-25640,17445,-25732,17529,-25744}},
+ {n="Crevasse des Oasis",x=17583,y=-25007,z={17678,-24672,17662,-24660,17638,-24670,17630,-24764,17604,-24772,17595,-24825,17565,-24845,17551,-24883,17492,-24916,17467,-24987,17489,-25120,17488,-25308,17517,-25353,17602,-25340,17622,-25297,17613,-25238,17623,-25199,17590,-25090,17603,-25064,17595,-24988,17600,-24936,17627,-24922,17639,-24837,17662,-24801,17694,-24794,17696,-24679}},
+ {n="Colline des Cloppers",x=17821,y=-24851,z={17913,-24869,17899,-24837,17822,-24776,17771,-24780,17733,-24810,17736,-24883,17830,-24904,17845,-24926,17908,-24890}},
+ {n="Pics du Milieu",x=17753,y=-25042,z={17767,-24904,17701,-24916,17674,-24945,17673,-24970,17716,-25001,17729,-25061,17708,-25115,17758,-25179,17802,-25171,17828,-25147,17833,-25071,17815,-25036,17810,-24912}},
+ {n="Couloir aux Ecorces",x=18047,y=-24854,z={18054,-24708,18000,-24723,17978,-24751,17957,-24792,17942,-24921,17962,-24956,18061,-24967,18094,-25000,18114,-24996,18151,-24912,18090,-24829,18084,-24742}},
+ {n="Route de la Forêt Enflammée",x=17905,y=-25462,z={18077,-25353,18049,-25351,17987,-25392,17782,-25402,17723,-25420,17702,-25483,17687,-25491,17701,-25544,17792,-25573,17806,-25544,17787,-25527,17790,-25499,17825,-25468,17826,-25446,18022,-25452,18114,-25432,18124,-25392}},
+ {n="Atelier de Dyron Est",x=16907,y=-24708,z={16925,-24653,16875,-24665,16858,-24703,16861,-24739,16893,-24763,16936,-24754,16955,-24722,16947,-24676}},
+ {n="Poste Frontière des Tours de Frahar",x=17187,y=-25389,z={17172,-25339,17120,-25362,17120,-25408,17162,-25439,17231,-25434,17254,-25390,17239,-25340}},
+ {n="Forteresse des Hautes Tours",x=17047,y=-25683,z={17094,-25661,17081,-25627,17005,-25633,16995,-25685,17016,-25740,17068,-25734,17100,-25708}},
+ {n="Ferme des Hautes Tours",x=16721,y=-25861,z={16722,-25814,16682,-25831,16666,-25880,16712,-25907,16764,-25895,16774,-25871,16776,-25826}},
+ {n="Col de la Solitude",x=17359,y=-24701,z={17533,-24413,17528,-24375,17499,-24346,17467,-24345,17431,-24374,17382,-24483,17281,-24576,17185,-24727,17190,-24760,17239,-24833,17293,-25006,17347,-25054,17369,-25057,17409,-25030,17392,-24933,17406,-24870,17390,-24829,17376,-24641,17422,-24569,17470,-24547}},
+ {n="Vaste Étendue",x=17281,y=-25786,z={17259,-25559,17237,-25667,17165,-25751,17184,-25923,17172,-25982,17181,-26021,17216,-26034,17280,-26018,17284,-25960,17345,-25916,17366,-25841,17342,-25807,17398,-25651,17395,-25553,17343,-25538}},
+ {n="Hautes Tours",x=16877,y=-25704,z={16781,-25439,16746,-25607,16765,-25734,16844,-25962,16876,-25983,16938,-25979,16993,-25939,17008,-25892,16996,-25730,16946,-25567,16870,-25436,16816,-25423}},
+ {n="Forteresse du Canyon de Barker",x=20083,y=-24865,z={20126,-24826,20032,-24821,20029,-24874,20070,-24908,20117,-24908,20137,-24879}},
+ {n="Ferme du Canyon de Barker",x=19607,y=-25222,z={19600,-25183,19562,-25183,19546,-25234,19577,-25276,19621,-25276,19669,-25200,19654,-25167}},
+ {n="Avant-Poste Diplomatique des Hauts Récifs",x=19607,y=-25533,z={19670,-25534,19613,-25486,19572,-25492,19544,-25516,19545,-25556,19599,-25579,19666,-25569}},
+ {n="Atelier des Terres Désolées",x=19274,y=-25851,z={19340,-25822,19214,-25817,19207,-25865,19273,-25891,19341,-25865}},
+ {n="Centre de Recherche de Thesos",x=19748,y=-25997,z={19779,-25942,19707,-25945,19698,-26018,19753,-26053,19780,-26050,19798,-25963}},
+ {n="Terres Désolées",x=19277,y=-25596,z={19140,-25731,19124,-25761,19140,-25781,19295,-25787,19427,-25771,19430,-25643,19378,-25588,19376,-25539,19332,-25497,19318,-25405,19255,-25467,19197,-25480,19191,-25516,19163,-25534,19166,-25599,19225,-25602,19233,-25658,19209,-25657,19194,-25627,19172,-25635,19153,-25723}},
+ {n="Hauts Récifs",x=19555,y=-25541,z={19485,-25295,19443,-25285,19430,-25299,19429,-25363,19471,-25413,19457,-25544,19469,-25636,19497,-25699,19494,-25771,19513,-25796,19573,-25773,19584,-25701,19602,-25688,19618,-25626,19680,-25568,19683,-25541,19626,-25474,19538,-25433,19525,-25370}},
+ {n="Dunes de Barker",x=20160,y=-25123,z={20141,-24948,20058,-24962,20019,-25048,20102,-25184,20141,-25297,20234,-25303,20272,-25286,20291,-25249,20302,-25137,20279,-25041,20241,-24977,20187,-24938}},
+ {n="Côte des Varinx",x=19930,y=-25537,z={19988,-25441,19954,-25448,19883,-25515,19842,-25592,19855,-25624,19880,-25634,19911,-25621,20012,-25511,20016,-25463}},
+ {n="Eaux Tourmentées",x=19810,y=-25297,z={19847,-25144,19779,-25155,19709,-25224,19681,-25358,19742,-25408,19862,-25450,19930,-25380,19937,-25275,19904,-25155}},
+ {n="Camp Maraudeur",x=20170,y=-25264,z={20128,-25296,20176,-25300,20217,-25285,20240,-25261,20235,-25233,20111,-25231,20105,-25286}},
+ {n="Dyron",x=16624,y=-24626,z={16473,-24557,16486,-24679,16537,-24760,16689,-24786,16775,-24704,16770,-24638,16721,-24569,16714,-24504,16647,-24466,16586,-24471,16492,-24511}},
+ {n="Poste Frontière de la Colline de Dyron",x=16273,y=-24253,z={16287,-24201,16244,-24216,16223,-24263,16263,-24306,16312,-24284,16322,-24223}},
+ {n="Forteresse de Dyron Nord",x=16703,y=-24265,z={16707,-24219,16640,-24244,16640,-24287,16705,-24310,16764,-24307,16765,-24271}},
+ {n="Atelier de la Queue du Dragon",x=16092,y=-24713,z={16117,-24669,16025,-24703,16036,-24743,16105,-24757,16160,-24737,16156,-24690}},
+ {n="Ferme de Malmontagne",x=16374,y=-25335,z={16397,-25281,16358,-25280,16320,-25310,16321,-25382,16411,-25390,16429,-25359}},
+ {n="Atelier de la Route du Canyon",x=16382,y=-25813,z={16405,-25762,16335,-25766,16318,-25793,16318,-25841,16414,-25864,16447,-25786}},
+ {n="Colline de Dyron",x=16475,y=-24407,z={16543,-24324,16504,-24329,16481,-24303,16388,-24335,16363,-24365,16345,-24435,16351,-24504,16435,-24502,16533,-24469,16608,-24386,16599,-24344}},
+ {n="Queue du Dragon",x=16269,y=-25059,z={16234,-24800,16208,-24818,16207,-24844,16234,-24918,16233,-25011,16183,-25055,16172,-25083,16249,-25299,16275,-25317,16301,-25311,16359,-25225,16367,-25189,16308,-25098,16299,-25015,16314,-24877,16280,-24816}},
+ {n="Malmontagne",x=16578,y=-25176,z={16593,-25391,16626,-25354,16618,-25304,16639,-25227,16661,-25212,16668,-25176,16721,-25089,16673,-25003,16580,-24957,16472,-25039,16435,-25196,16438,-25227,16496,-25247,16514,-25304,16564,-25342,16576,-25395}},
+ {n="Ruines de Mossok",x=16726,y=-25191,z={16661,-25211,16630,-25245,16625,-25336,16698,-25345,16746,-25309,16822,-25190,16830,-25059,16792,-25034,16744,-25046,16668,-25174}},
+ {n="Thesos",x=19658,y=-26252,z={19758,-26148,19662,-26144,19602,-26113,19529,-26116,19487,-26222,19477,-26327,19495,-26374,19589,-26373,19619,-26364,19623,-26342,19640,-26337,19653,-26363,19693,-26363,19697,-26387,19824,-26392,19839,-26348,19807,-26254,19811,-26145,19792,-26132}},
+ {n="Forteresse des Sources de Thesos",x=18956,y=-26157,z={18966,-26101,18894,-26116,18886,-26196,18940,-26213,19002,-26175,19026,-26113}},
+ {n="Atelier de la Crête Éternelle",x=20071,y=-26464,z={20084,-26407,20035,-26412,20015,-26452,20018,-26492,20094,-26521,20127,-26452}},
+ {n="Avant-Poste Diplomatique de la Chaîne Sud",x=19104,y=-26638,z={19137,-26583,19087,-26597,19059,-26690,19111,-26692,19149,-26676}},
+ {n="Ferme des Dunes du Bas",x=18313,y=-26806,z={18341,-26745,18263,-26764,18265,-26867,18344,-26866,18362,-26835}},
+ {n="Poste Frontière de la Plaine des Kipuckas",x=19933,y=-26824,z={19982,-26778,19894,-26780,19885,-26869,19971,-26869}},
+ {n="Gorge des Cendres",x=18414,y=-26519,z={18283,-26557,18294,-26584,18338,-26611,18474,-26620,18543,-26552,18549,-26483,18492,-26413,18469,-26415,18428,-26474,18482,-26497,18497,-26533,18431,-26513,18383,-26471}},
+ {n="Sources de Thesos",x=18794,y=-26400,z={18776,-26248,18738,-26279,18711,-26461,18722,-26518,18746,-26557,18771,-26560,18829,-26502,18872,-26356,18878,-26274,18848,-26244}},
+ {n="Mare de Thesos",x=19100,y=-26487,z={18746,-26557,18729,-26572,18732,-26608,18783,-26699,18807,-26713,18885,-26709,19246,-26444,19466,-26320,19472,-26285,19416,-26258,19289,-26319,19256,-26359,19149,-26420,19065,-26500,18900,-26608,18868,-26645,18774,-26659,18787,-26576}},
+ {n="Chaîne Sud",x=19226,y=-26668,z={19064,-26702,19033,-26723,19014,-26763,19028,-26853,19049,-26873,19105,-26875,19183,-26856,19235,-26788,19279,-26765,19295,-26719,19437,-26579,19425,-26481,19398,-26462,19361,-26461,19165,-26522,19146,-26595,19148,-26689}},
+ {n="Butte des Chutes de Thesos",x=19561,y=-26435,z={19614,-26491,19624,-26464,19648,-26464,19653,-26341,19630,-26338,19595,-26372,19495,-26375,19469,-26464,19482,-26512,19570,-26534}},
+ {n="Plaine des Kipuckas",x=20128,y=-26886,z={19994,-26892,19988,-26986,19999,-26998,20243,-26996,20269,-26803,20218,-26774,20124,-26779,20061,-26819}},
+ {n="Forteresse de la Colonne du Dragon",x=19134,y=-25196,z={19173,-25151,19093,-25147,19085,-25231,19162,-25244,19183,-25195}},
+ {n="Atelier de la Colonne du Dragon",x=18937,y=-25680,z={18980,-25654,18922,-25614,18893,-25641,18894,-25736,18943,-25747}},
+ {n="Colonne du Dragon",x=19224,y=-25282,z={19624,-24670,19531,-24743,19540,-24830,19496,-24804,19482,-24834,19462,-24836,19436,-24901,19335,-24912,19316,-24938,19276,-24929,19250,-25017,19204,-25033,19199,-25053,19165,-25074,19156,-25129,19134,-25121,19129,-25100,19044,-25095,19027,-25119,18986,-25124,18963,-25191,18923,-25192,18909,-25244,18882,-25255,18859,-25292,18856,-25339,18879,-25367,18831,-25375,18820,-25430,18787,-25467,18777,-25536,18733,-25545,18728,-25592,18781,-25589,18783,-25620,18730,-25618,18728,-25638,18703,-25646,18702,-25724,18724,-25744,18722,-25765,18785,-25758,18791,-25731,18820,-25729,18816,-25786,18723,-25802,18727,-25891,18778,-25892,18780,-25870,18850,-25851,18853,-25877,18879,-25885,18910,-25855,18967,-25855,18971,-25832,18998,-25824,18997,-25765,18968,-25746,19010,-25711,19038,-25709,19047,-25570,19034,-25543,19060,-25534,19070,-25441,19094,-25432,19094,-25411,19071,-25403,19073,-25376,19040,-25358,19040,-25289,19068,-25280,19064,-25338,19099,-25341,19108,-25367,19167,-25377,19174,-25408,19198,-25405,19204,-25354,19248,-25349,19248,-25320,19265,-25308,19265,-25283,19242,-25281,19244,-25247,19233,-25232,19209,-25236,19202,-25217,19263,-25208,19265,-25186,19295,-25180,19291,-25090,19324,-25081,19343,-25053,19379,-25056,19393,-24988,19414,-24991,19413,-25024,19467,-25030,19474,-24990,19515,-24991,19530,-24963,19581,-24942,19586,-24919,19533,-24915,19516,-24897,19535,-24885,19632,-24885,19653,-24824,19650,-24780,19702,-24763,19705,-24743,19746,-24724,19739,-24697,19702,-24705,19695,-24679}},
+ {n="Horst Etincelant",x=18837,y=-25162,z={19004,-24931,18888,-24921,18882,-24953,18826,-24971,18820,-25047,18764,-25052,18752,-25147,18709,-25169,18717,-25185,18754,-25192,18755,-25206,18718,-25218,18711,-25245,18666,-25271,18668,-25401,18723,-25349,18748,-25344,18753,-25286,18781,-25272,18776,-25229,18812,-25214,18819,-25172,18848,-25150,18858,-25089,18849,-25057,18903,-25057,18914,-24994,18961,-24980,18971,-24956,19006,-24956}},
+ {n="Impasse de la Gorge du Dragon",x=19277,y=-26002,z={19105,-25941,19075,-25964,19072,-25988,19110,-26013,19156,-26002,19196,-26030,19232,-26087,19236,-25990,19284,-25984,19320,-25953,19482,-25963,19370,-25935,19361,-25918,19310,-25920,19199,-25965}},
+ {n="Pôle Magique des Bois Calcifiés",x=18185,y=-25672,z={18182,-25612,18149,-25613,18140,-25679,18181,-25732,18220,-25711,18230,-25638}},
+ {n="Forteresse des Bois Calcifiés",x=17849,y=-25829,z={17889,-25779,17782,-25787,17792,-25839,17822,-25830,17890,-25878,17916,-25850}},
+ {n="Forêt Enflammée",x=18102,y=-25620,z={17664,-25847,17693,-25854,17697,-25872,17729,-25872,17736,-25888,17780,-25893,17823,-25852,17884,-25881,17892,-25898,17953,-25874,17958,-25844,17941,-25822,17957,-25799,17936,-25776,17932,-25695,17899,-25697,17904,-25678,17868,-25676,17850,-25659,17925,-25662,17943,-25679,17982,-25663,18021,-25616,17997,-25675,17950,-25701,17970,-25736,17965,-25772,17981,-25781,17973,-25822,18010,-25888,18049,-25896,18080,-25873,18116,-25892,18162,-25884,18184,-25907,18280,-25904,18289,-25891,18270,-25873,18181,-25874,18180,-25858,18208,-25853,18214,-25833,18263,-25843,18302,-25871,18308,-25899,18321,-25885,18361,-25886,18372,-25903,18406,-25902,18442,-25860,18481,-25876,18478,-25846,18501,-25824,18499,-25749,18545,-25729,18544,-25698,18519,-25698,18545,-25680,18545,-25662,18497,-25613,18500,-25599,18529,-25599,18529,-25570,18494,-25543,18438,-25544,18424,-25618,18433,-25664,18384,-25645,18349,-25669,18369,-25633,18413,-25629,18415,-25551,18390,-25551,18352,-25605,18348,-25574,18329,-25569,18253,-25605,18228,-25579,18252,-25588,18253,-25571,18281,-25568,18301,-25534,18344,-25551,18365,-25533,18406,-25534,18413,-25508,18240,-25470,18230,-25430,18204,-25423,18205,-25394,18154,-25370,18141,-25340,18114,-25335,18117,-25440,18011,-25452,17826,-25445,17827,-25468,17799,-25478,17788,-25501,17804,-25546,17789,-25595,17756,-25598,17769,-25639,17763,-25699,17728,-25692,17721,-25660,17693,-25661,17697,-25758,17669,-25753}},
+ {n="Repère des Varinx",x=17860,y=-26048,z={17531,-25915,17513,-25981,17557,-26154,17591,-26216,17627,-26233,18129,-26276,18192,-26193,18207,-26016,18119,-25956,17932,-25887,17892,-25897,17884,-25880,17851,-25876,17837,-25852,17773,-25892,17739,-25889,17725,-25871,17696,-25873,17691,-25853,17607,-25859,17576,-25820,17535,-25839}},
+ {n="Oasis Secret des Kamis",x=17507,y=-26304,z={17369,-26323,17393,-26340,17412,-26395,17504,-26408,17525,-26408,17543,-26382,17612,-26375,17707,-26336,17655,-26275,17535,-26204,17460,-26212,17419,-26200,17343,-26251,17310,-26253,17309,-26275}},
+ {n="Aegus",x=21207,y=-25528,z={21203,-25452,21162,-25455,21138,-25474,21145,-25569,21187,-25602,21255,-25603,21281,-25550,21248,-25482}},
+ {n="Kaemon",x=21984,y=-26169,z={21984,-26097,21952,-26101,21912,-26135,21919,-26197,21957,-26238,22016,-26244,22056,-26209,22054,-26161,22008,-26095}},
+ {n="Sekovix",x=22479,y=-25526,z={22509,-25448,22449,-25452,22408,-25493,22405,-25558,22458,-25598,22518,-25603,22552,-25555,22552,-25493}},
+ {n="Phyxon",x=21516,y=-26643,z={21546,-26570,21490,-26571,21441,-26614,21451,-26666,21489,-26710,21566,-26716,21590,-26692,21589,-26608}},
+ {n="Galemus",x=22797,y=-26643,z={22835,-26554,22753,-26559,22716,-26610,22723,-26675,22775,-26731,22847,-26733,22879,-26677,22878,-26613}},
+ {n="Salle d'élevage",x=2736,y=-17125,z={2609,-17090,2704,-17249,2863,-17230,2852,-17144,2733,-17000,2660,-17000}},
+ {n="Mines Obscures",x=2016,y=-16704,z={1764,-16810,1783,-16943,1933,-16915,2013,-16848,2135,-16836,2269,-16742,2269,-16467,2061,-16465,1867,-16490,1784,-16714}},
+ {n="Chambre des oeufs primaires",x=2027,y=-16979,z={1893,-16929,1902,-17012,2007,-17104,2078,-17101,2142,-17018,2161,-16963,2094,-16874,2030,-16855,2002,-16861,1954,-16912}},
+ {n="Mines Anciennes",x=2700,y=-16882,z={2518,-16551,2457,-16672,2499,-16819,2608,-16861,2646,-16976,2735,-16995,2863,-17136,2879,-17212,2930,-17110,2943,-17020,2789,-16794,2671,-16678,2643,-16570}},
+ {n="Salle des princes",x=2399,y=-16500,z={2319,-16302,2271,-16333,2296,-16413,2278,-16554,2287,-16684,2338,-16704,2444,-16697,2513,-16532,2527,-16349,2480,-16296}},
+ {n="Salle de la reine",x=2372,y=-16956,z={2342,-16814,2239,-16865,2217,-16951,2214,-17009,2236,-17066,2278,-17117,2403,-17102,2504,-17003,2531,-16865,2480,-16795}},
+ {n="Forteresse du Bosquet Ouest",x=4247,y=-715,z={4261,-666,4195,-682,4195,-741,4217,-764,4264,-764,4290,-742,4299,-697}},
+ {n="Atelier du Bosquet Est",x=4557,y=-556,z={4608,-512,4509,-502,4510,-602,4608,-610}},
+ {n="Centre de Recherche du Bosquet Supérieur",x=5035,y=-885,z={5088,-829,4995,-834,4982,-932,5089,-930}},
+ {n="Atelier de Ginti",x=4881,y=-1201,z={4926,-1151,4832,-1151,4830,-1248,4931,-1251}},
+ {n="Bosquet Inférieur",x=4653,y=-836,z={4677,-771,4643,-755,4600,-769,4566,-864,4576,-898,4707,-918,4741,-900}},
+ {n="Porte du Bosquet Est",x=4500,y=-904,z={4501,-965,4547,-942,4562,-883,4538,-850,4483,-843,4454,-854,4438,-884,4457,-911,4494,-919}},
+ {n="Porte du Bosquet Ouest",x=4119,y=-1086,z={4076,-1050,4087,-1132,4130,-1161,4145,-1151,4166,-1025,4119,-1012,4096,-1019}},
+ {n="Bosquet Supérieur",x=4974,y=-626,z={4902,-475,4875,-468,4834,-505,4824,-760,4843,-776,4958,-784,5116,-759,5126,-711,5085,-501,4944,-493}},
+ {n="Atelier de la Petite Montagne",x=1691,y=-1833,z={1729,-1788,1639,-1788,1635,-1863,1715,-1878,1746,-1835}},
+ {n="Forteresse de la Petite Montagne",x=2152,y=-1525,z={2183,-1489,2115,-1490,2115,-1566,2164,-1566,2187,-1546}},
+ {n="Poste Frontière de la Gorge de Berello",x=1520,y=-1354,z={1559,-1310,1475,-1317,1475,-1377,1505,-1399,1565,-1392}},
+ {n="Avant-Poste Diplomatique des Chutes de Virginia",x=1673,y=-893,z={1706,-837,1631,-840,1621,-920,1671,-948,1726,-912}},
+ {n="Pôle Magique des Chutes de Virginia",x=1365,y=-568,z={1384,-529,1329,-535,1316,-572,1328,-608,1404,-605,1413,-566}},
+ {n="Petite Montagne",x=1869,y=-1665,z={1894,-1614,1839,-1621,1818,-1644,1816,-1687,1834,-1704,1863,-1716,1915,-1701,1925,-1657}},
+ {n="Chutes de Virginia",x=1272,y=-806,z={1146,-972,1215,-942,1345,-970,1434,-952,1420,-881,1439,-653,1420,-641,1333,-653,1273,-643,1150,-661,1114,-741,1127,-837,1103,-926,1110,-956}},
+ {n="Porte de Tylini",x=711,y=-821,z={840,-753,676,-675,629,-707,577,-855,616,-955,736,-966,794,-933,835,-869}},
+ {n="Camp Maraudeur",x=948,y=-1325,z={980,-1236,869,-1242,828,-1260,826,-1401,979,-1416,991,-1381,1050,-1341,1073,-1302,1059,-1265,1045,-1261,997,-1311,961,-1284,997,-1233}},
+ {n="Arène Maraudeur",x=865,y=-1282,z={887,-1298,887,-1266,843,-1266,843,-1299}},
+ {n="Avant-Poste Diplomatique de la Masure Supérieure",x=5357,y=-6482,z={5409,-6430,5318,-6432,5306,-6534,5409,-6530}},
+ {n="Ferme de la Folie",x=5040,y=-6797,z={5096,-6742,4998,-6747,4984,-6853,5094,-6848}},
+ {n="Atelier de la Mare Verte",x=5360,y=-7126,z={5413,-7072,5311,-7069,5305,-7174,5415,-7184}},
+ {n="Centre de Recherche du Marais Pétrifiant",x=5675,y=-7282,z={5733,-7226,5630,-7231,5618,-7339,5726,-7337}},
+ {n="Poste Frontière du Labyrinthe des Lutins",x=5516,y=-7597,z={5570,-7546,5467,-7541,5460,-7648,5571,-7652}},
+ {n="Labyrinthe des Lutins",x=5524,y=-7762,z={5310,-7784,5498,-7822,5680,-7816,5736,-7808,5742,-7731,5676,-7704,5604,-7733,5514,-7705,5329,-7706,5310,-7718}},
+ {n="Marais des Frissons",x=5904,y=-7516,z={5759,-7571,5747,-7599,5786,-7653,5907,-7667,6056,-7646,6061,-7481,6044,-7393,6001,-7365,5814,-7383,5791,-7400}},
+ {n="Chutes des Deux Totems",x=5828,y=-6803,z={5764,-6765,5752,-6805,5793,-6854,5858,-6868,5896,-6842,5896,-6746,5834,-6737}},
+ {n="Plaine de la Folie",x=5518,y=-6831,z={5350,-6803,5302,-6838,5298,-6925,5341,-6941,5475,-6938,5522,-6967,5555,-7024,5638,-7025,5704,-6999,5729,-6964,5739,-6901,5692,-6842,5631,-6690,5573,-6646,5519,-6638,5504,-6662,5446,-6665,5354,-6762}},
+ {n="Centre de Recherche du Col des Palpitations",x=3920,y=-6640,z={3980,-6584,3876,-6583,3860,-6695,3970,-6696}},
+ {n="Forteresse de Stalia",x=3602,y=-6159,z={3657,-6106,3553,-6108,3546,-6212,3648,-6209}},
+ {n="Ferme du Marécage de l'Angoisse",x=4227,y=-5667,z={4268,-5622,4181,-5626,4180,-5682,4205,-5712,4273,-5696}},
+ {n="Atelier de Fencoomb",x=3930,y=-5504,z={3975,-5453,3885,-5459,3872,-5518,3902,-5554,3953,-5555,3988,-5518}},
+ {n="Étangs de Fencoomb",x=3915,y=-5673,z={3863,-5689,3881,-5711,3914,-5711,3964,-5637,3912,-5634}},
+ {n="Marécages de l'Angoisse",x=4165,y=-5927,z={4164,-5791,4060,-5822,4015,-5913,4029,-6020,4055,-6050,4098,-6068,4254,-6050,4280,-6038,4311,-5979,4315,-5916,4274,-5828,4198,-5785}},
+ {n="Abîme du Démon",x=4246,y=-6160,z={4275,-6096,4206,-6111,4174,-6173,4185,-6210,4258,-6228,4311,-6189,4311,-6107}},
+ {n="Col des Palpitations",x=4155,y=-6674,z={4378,-6489,4341,-6490,4311,-6545,4360,-6763,4268,-6741,4151,-6759,4063,-6743,4023,-6765,3910,-6720,3864,-6748,3851,-6776,3848,-6806,3871,-6847,4104,-6858,4458,-6837,4447,-6748,4463,-6657,4449,-6582,4415,-6506}},
+ {n="Poste Frontière du Col Vallonné",x=2946,y=-2313,z={3002,-2303,2974,-2263,2900,-2269,2890,-2344,2930,-2364,2986,-2359}},
+ {n="Atelier du Réveil",x=2339,y=-2498,z={2362,-2449,2291,-2465,2289,-2530,2338,-2548,2379,-2535,2389,-2492}},
+ {n="Forteresse de la Porte des Terres Arides",x=2008,y=-2012,z={2015,-1958,1974,-1961,1952,-2017,1994,-2066,2053,-2066,2064,-1986}},
+ {n="Centre de Recherche du Col Vallonné",x=2628,y=-2015,z={2656,-1967,2580,-1977,2577,-2024,2593,-2062,2642,-2063,2680,-2028}},
+ {n="Forteresse de la Falaise de Rye",x=2489,y=-1507,z={2530,-1454,2456,-1457,2431,-1504,2459,-1559,2507,-1557,2547,-1520}},
+ {n="Ferme de la Colline des Torbaks",x=2976,y=-1514,z={3018,-1462,2947,-1461,2919,-1512,2920,-1547,2976,-1567,3033,-1528}},
+ {n="Atelier de la Montagne du Tourment",x=3587,y=-1695,z={3615,-1642,3554,-1649,3532,-1697,3559,-1748,3607,-1746,3642,-1715}},
+ {n="Ferme de la Montagne du Tourment",x=3612,y=-2012,z={3617,-1955,3573,-1959,3553,-2017,3595,-2069,3648,-2068,3670,-1982}},
+ {n="Tunnel des Malheurs",x=2401,y=-2084,z={2282,-2147,2305,-2196,2356,-2220,2420,-2220,2465,-2197,2486,-2153,2538,-2122,2561,-2082,2556,-2021,2532,-1990,2540,-1963,2474,-1945,2431,-1970,2332,-1957,2247,-1991,2243,-2110,2251,-2134}},
+ {n="Col Vallonné",x=2875,y=-2079,z={2751,-2044,2762,-2116,2822,-2117,2822,-2161,2852,-2179,2861,-2206,2874,-2201,2892,-2141,2916,-2144,2934,-2175,3005,-2169,3001,-2124,2934,-2061,2970,-2023,2931,-1991,2874,-1979,2867,-1956,2822,-1956,2810,-2046}},
+ {n="Route de Towerbridge",x=3282,y=-2480,z={3309,-2416,3229,-2443,3213,-2492,3233,-2539,3272,-2543,3313,-2517,3351,-2445,3333,-2418}},
+ {n="Sentier des Torbaks",x=3199,y=-1756,z={3105,-1872,3113,-1884,3154,-1881,3216,-1812,3254,-1850,3291,-1808,3296,-1761,3325,-1744,3325,-1706,3234,-1690,3230,-1631,3166,-1642,3173,-1693,3123,-1702,3072,-1743,3138,-1777,3107,-1816}},
+ {n="Arbre au Massacre",x=3606,y=-1850,z={3605,-1789,3574,-1790,3544,-1822,3545,-1893,3653,-1909,3673,-1824,3648,-1795}},
+ {n="Montagne du Tourment",x=3844,y=-1759,z={3740,-1670,3715,-1675,3720,-1718,3789,-1782,3753,-1800,3751,-1817,3787,-1847,3841,-1858,3852,-1883,3892,-1886,3909,-1792,3966,-1793,3966,-1738,3955,-1726,3907,-1731,3897,-1682,3856,-1632,3828,-1700,3805,-1696,3786,-1665}},
+ {n="Camp Maraudeur",x=2773,y=-2499,z={2743,-2548,2787,-2550,2816,-2518,2801,-2449,2754,-2459,2730,-2517}},
+ {n="Yrkanis",x=4713,y=-3444,z={4747,-3199,4674,-3193,4641,-3218,4633,-3465,4616,-3519,4630,-3539,4637,-3684,4709,-3677,4793,-3693,4809,-3668,4798,-3632,4808,-3612,4802,-3236}},
+ {n="Natae",x=3730,y=-3759,z={3749,-3681,3680,-3662,3624,-3694,3613,-3757,3640,-3823,3705,-3855,3808,-3838,3846,-3754,3838,-3731}},
+ {n="Davae",x=4232,y=-4111,z={4236,-3979,4158,-3996,4143,-4122,4170,-4230,4294,-4236,4310,-4209,4321,-4030,4300,-3988}},
+ {n="Avalae",x=4887,y=-4414,z={4953,-4318,4801,-4329,4792,-4370,4814,-4493,4912,-4511,4954,-4488,4961,-4447,4982,-4431,4968,-4384,4975,-4333}},
+ {n="Poste d'Échange du Monticule des Psykoplas",x=3292,y=-2790,z={3339,-2749,3261,-2731,3235,-2786,3239,-2832,3297,-2849,3350,-2817}},
+ {n="Monticule des Psykoplas",x=3679,y=-2870,z={3585,-2934,3571,-2977,3589,-3004,3713,-2983,3771,-2932,3774,-2883,3804,-2865,3806,-2827,3764,-2769,3664,-2739,3643,-2770,3649,-2819,3598,-2821,3554,-2860,3562,-2877,3615,-2884,3621,-2897}},
+ {n="Route des Charmeurs",x=4836,y=-4781,z={4654,-4772,4666,-4890,4714,-4922,4834,-4924,4902,-4903,4907,-4823,5003,-4745,5021,-4708,4999,-4653,4962,-4641,4735,-4651,4665,-4640,4651,-4643}},
+ {n="Arène Matis",x=4159,y=-3520,z={4117,-3641,4234,-3642,4275,-3604,4288,-3564,4270,-3406,4090,-3394,4042,-3421,4030,-3561,4044,-3604,4085,-3643}},
+ {n="Poste Frontière de la Poussée",x=4255,y=-5032,z={4300,-4982,4224,-4977,4200,-5032,4202,-5070,4254,-5088,4309,-5048}},
+ {n="Poste d'Échange du Sud-Est",x=4710,y=-5189,z={4726,-5138,4675,-5137,4659,-5164,4655,-5214,4703,-5242,4765,-5211,4762,-5152}},
+ {n="Ferme de l'Inventeur",x=5029,y=-5533,z={5054,-5482,4981,-5498,4990,-5582,5038,-5585,5081,-5549}},
+ {n="Atelier du Trésor",x=5224,y=-5850,z={5223,-5795,5169,-5805,5169,-5870,5216,-5906,5278,-5876,5267,-5807}},
+ {n="Pôle Magique du Cercle Kamic",x=5831,y=-6146,z={5890,-6144,5852,-6092,5787,-6100,5772,-6174,5871,-6201}},
+ {n="Cercle Kamic",x=5936,y=-5906,z={5988,-6009,6042,-5973,6069,-5923,6075,-5867,6039,-5804,5943,-5784,5840,-5809,5799,-5888,5797,-5930,5820,-5971,5902,-6026,5956,-6029}},
+ {n="Trésor",x=5356,y=-5925,z={5330,-6014,5322,-6058,5357,-6070,5401,-6040,5405,-6022,5377,-6015,5376,-5993,5404,-5992,5411,-5976,5406,-5925,5392,-5917,5407,-5888,5364,-5880,5405,-5846,5406,-5798,5351,-5780,5314,-5796,5301,-5856,5304,-5886,5341,-5897,5347,-5959,5313,-5961,5315,-6009}},
+ {n="Antre de la Fureur",x=4488,y=-5524,z={4573,-5546,4614,-5552,4626,-5532,4599,-5479,4579,-5476,4577,-5502,4561,-5505,4543,-5475,4484,-5475,4476,-5488,4449,-5471,4444,-5514,4396,-5472,4353,-5477,4357,-5552,4379,-5570,4445,-5577,4456,-5541,4511,-5532,4527,-5539,4517,-5566,4567,-5565}},
+ {n="Poussée",x=3965,y=-4999,z={3946,-4819,3913,-4830,3828,-4908,3748,-5016,3749,-5052,3794,-5132,3830,-5167,3908,-5191,3957,-5189,4050,-5127,4180,-4926,4169,-4822,4145,-4807,4038,-4830,3978,-4808}},
+ {n="Bois d'Almati",x=14738,y=-970,z={15217,-489,14778,-447,14272,-494,14210,-975,14258,-1419,14712,-1492,15205,-1428,15266,-958}},
+ {n="Pic de Dante",x=16173,y=-970,z={16506,-497,16177,-447,15852,-485,15790,-966,15838,-1410,16111,-1492,16494,-1437,16556,-966}},
+ {n="Square de la Bienvenue",x=17359,y=-880,z={17411,-931,17429,-868,17417,-830,17376,-807,17322,-810,17298,-852,17290,-917,17303,-951,17380,-953}},
+ {n="Stalli",x=862,y=-6310,z={845,-6377,907,-6360,916,-6335,907,-6274,872,-6243,842,-6243,806,-6277,804,-6320}},
+ {n="Borea",x=1526,y=-6641,z={1517,-6700,1570,-6691,1588,-6652,1586,-6619,1541,-6583,1489,-6588,1465,-6651}},
+ {n="Nistia",x=2170,y=-6628,z={2115,-6675,2169,-6689,2207,-6681,2232,-6654,2229,-6595,2211,-6571,2139,-6573,2118,-6595,2106,-6628}},
+ {n="Rosilio",x=1026,y=-6944,z={1008,-6999,1052,-7001,1089,-6952,1087,-6916,1040,-6886,995,-6888,964,-6917,973,-6975}},
+ {n="Miani",x=1819,y=-7116,z={1793,-7175,1823,-7180,1886,-7148,1887,-7084,1867,-7059,1777,-7058,1747,-7099}},
+ {n="Avant-poste Nexnor ((En test, instable))",x=9214,y=-6465,z={9246,-6411,9179,-6415,9155,-6454,9184,-6511,9248,-6518,9273,-6459}},
+ {n="Centre d'observation karavanier",x=8551,y=-6809,z={8586,-6756,8504,-6765,8492,-6811,8515,-6862,8592,-6861,8609,-6820}},
+ {n="Avant-poste Nexocc ((En test, instable))",x=8251,y=-7113,z={8301,-7056,8219,-7056,8191,-7106,8196,-7156,8256,-7171,8310,-7120}},
+ {n="Avant-poste Nexori ((En test, instable))",x=9529,y=-7129,z={9536,-7071,9490,-7078,9471,-7136,9510,-7186,9572,-7182,9588,-7101}},
+ {n="Centre d'observation kamiste",x=9034,y=-7294,z={9077,-7242,8986,-7241,8972,-7286,8989,-7346,9068,-7346,9097,-7308}},
+ {n="Centre d'observation maraudeur",x=8458,y=-7579,z={8483,-7527,8414,-7528,8402,-7603,8448,-7630,8507,-7615,8514,-7553}},
+ {n="Avant-poste Nexud ((En test, instable))",x=8867,y=-7774,z={8895,-7722,8814,-7733,8815,-7822,8879,-7826,8921,-7794}},
+ {n="Conque",x=9518,y=-6627,z={9580,-6534,9503,-6494,9437,-6519,9394,-6624,9404,-6716,9515,-6760,9642,-6700,9633,-6639}},
+ {n="Fin de la Destinée",x=9128,y=-6870,z={9085,-7055,9200,-7054,9295,-7008,9308,-6857,9249,-6710,9127,-6684,9069,-6687,8997,-6728,8965,-6787,8947,-6845,8974,-6978,9012,-7026}},
+ {n="Colline Martelée",x=8637,y=-7338,z={8418,-7195,8337,-7314,8456,-7359,8476,-7506,8617,-7556,8632,-7692,8709,-7722,8733,-7625,8834,-7548,8825,-7271,8866,-7191,8937,-7169,8932,-7054,8802,-7042,8639,-7051,8540,-6953,8437,-6967,8403,-7039}},
+ {n="Campement Abandonné",x=9088,y=-7623,z={8969,-7571,8979,-7626,9087,-7734,9168,-7713,9208,-7640,9202,-7543,9099,-7511}},
+ {n="Atelier des Ruines de Léron",x=5998,y=-9846,z={6070,-9792,5999,-9772,5932,-9800,5926,-9883,6015,-9919,6055,-9861}},
+ {n="Centre de Recherche des Salles de la Bague Noire",x=6007,y=-10800,z={6019,-10734,5967,-10752,5942,-10816,5986,-10866,6062,-10844,6072,-10762}},
+ {n="Atelier de l'Arbre Abattu",x=6172,y=-11601,z={6203,-11537,6131,-11558,6109,-11636,6159,-11664,6202,-11662,6234,-11632,6233,-11566}},
+ {n="Ruines de Léron",x=5782,y=-10248,z={5674,-10307,5725,-10362,5868,-10391,5909,-10372,5934,-10337,5935,-10236,5902,-10174,5820,-10112,5761,-10105,5662,-10159,5630,-10226}},
+ {n="Salles de la Bague Noire",x=5648,y=-10618,z={5594,-10358,5452,-10524,5453,-10580,5550,-10854,5638,-10877,5728,-10874,5804,-10826,5844,-10661,5844,-10585,5826,-10518,5789,-10473,5725,-10441,5686,-10378}},
+ {n="Arbre Abattu",x=6080,y=-11342,z={5793,-11178,5779,-11200,5770,-11377,5888,-11535,5967,-11553,6183,-11489,6373,-11497,6390,-11357,6387,-11159,6296,-11134,6001,-11133,5889,-11153,5806,-11146}},
+ {n="Colonne de la Porte des Vents",x=6058,y=-11905,z={6196,-11910,6014,-11811,5965,-11820,5918,-11884,5923,-11941,5954,-11979,5993,-11997,6039,-12000,6199,-11945}},
+ {n="Centre de Recherche de la Terre d'Abondance",x=5839,y=-12233,z={5834,-12157,5774,-12184,5769,-12228,5792,-12288,5828,-12308,5887,-12308,5909,-12254,5891,-12191}},
+ {n="Forteresse des Sous-Bois du Malheur",x=6804,y=-12562,z={6815,-12510,6756,-12528,6748,-12596,6804,-12615,6860,-12594,6852,-12524}},
+ {n="Atelier du Col des Trois Totems",x=6021,y=-13063,z={6017,-13013,5988,-13015,5970,-13114,6063,-13102,6073,-13031,6063,-13013}},
+ {n="Terre d'Abondance",x=5870,y=-12418,z={5609,-12459,6004,-12525,6067,-12512,6116,-12482,6130,-12406,6103,-12351,6041,-12312,5975,-12314,5907,-12354,5818,-12367,5750,-12334,5677,-12330,5632,-12357,5612,-12393}},
+ {n="Flaque Supérieure",x=6281,y=-12218,z={6341,-12104,6138,-12154,6134,-12193,6233,-12314,6307,-12331,6371,-12318,6401,-12290,6427,-12210,6409,-12147,6380,-12116}},
+ {n="Sous-Bois du Malheur",x=7069,y=-12639,z={7031,-12447,6970,-12453,6908,-12511,6858,-12702,6792,-12822,6780,-12910,6799,-12969,7331,-12982,7357,-12825,7358,-12666,7313,-12326,7140,-12296}},
+ {n="Col des Grottes",x=6640,y=-12959,z={6757,-13087,6785,-13044,6788,-12988,6748,-12848,6667,-12786,6606,-12764,6524,-12802,6491,-12843,6496,-12914,6511,-13012,6551,-13097,6623,-13152,6695,-13153}},
+ {n="Col des Trois Totems",x=6092,y=-13252,z={6246,-13153,6185,-13094,6132,-13097,6095,-13140,5985,-13163,5938,-13230,5949,-13328,5994,-13376,6070,-13408,6186,-13409,6227,-13350}},
+ {n="Col du Champignon Géant",x=6525,y=-13306,z={6694,-13206,6665,-13207,6595,-13145,6540,-13141,6433,-13186,6342,-13335,6346,-13446,6447,-13470,6663,-13417,6699,-13356,6708,-13281}},
+ {n="Forteresse de la Ruelle",x=6483,y=-13680,z={6516,-13604,6450,-13612,6414,-13682,6409,-13728,6503,-13755,6557,-13732,6551,-13643}},
+ {n="Centre de Recherche du Cromlech Supérieur",x=6327,y=-14000,z={6331,-13933,6285,-13950,6259,-14003,6300,-14067,6376,-14055,6394,-13993,6383,-13947}},
+ {n="Forteresse des Basses Collines",x=6635,y=-14654,z={6676,-14593,6582,-14606,6573,-14655,6587,-14716,6694,-14706,6697,-14634}},
+ {n="Centre de Recherche des Basses Collines",x=6319,y=-15290,z={6327,-15216,6263,-15224,6243,-15300,6315,-15363,6394,-15326,6371,-15237}},
+ {n="Ruelle",x=6071,y=-13756,z={6218,-13901,6213,-13844,6174,-13785,6185,-13763,6156,-13663,6048,-13610,5941,-13628,5924,-13808,6131,-13892}},
+ {n="Cromlech Supérieur",x=6085,y=-14272,z={6133,-14459,6215,-14372,6239,-14223,6224,-14172,6182,-14128,6124,-14088,6051,-14084,5937,-14202,5931,-14458}},
+ {n="Basses Collines",x=6481,y=-14964,z={6530,-14864,6559,-14834,6551,-14779,6509,-14753,6441,-14757,6408,-14823,6393,-14897,6403,-15086,6416,-15131,6450,-15171,6529,-15167,6527,-15093,6502,-15048,6530,-15003,6525,-14974,6568,-14926,6556,-14884}},
+ {n="Flaque Sombre",x=6635,y=-15688,z={6460,-15554,6416,-15711,6508,-15793,6582,-15830,6655,-15837,6832,-15819,6854,-15773,6849,-15716,6714,-15682,6663,-15648,6564,-15542}},
+ {n="Pôle Magique de la Vallée Sinistre",x=6138,y=-16217,z={6184,-16169,6106,-16171,6093,-16266,6174,-16261}},
+ {n="Atelier de la Porte d'Aeden",x=6800,y=-16399,z={6831,-16347,6753,-16361,6764,-16446,6800,-16451,6847,-16428}},
+ {n="Poste Frontière du Bosquet des Yelks",x=5679,y=-16719,z={5699,-16645,5636,-16665,5605,-16723,5612,-16759,5733,-16794,5752,-16688}},
+ {n="Vallée Sinistre",x=6263,y=-15999,z={6295,-16158,6340,-16202,6393,-16211,6444,-16165,6451,-16095,6504,-16020,6485,-15868,6372,-15789,6307,-15787,6242,-15869,6048,-16020,6022,-16065,6111,-16153}},
+ {n="Bosquet des Yelks",x=5754,y=-16484,z={5576,-16446,5572,-16491,5608,-16616,5686,-16641,5742,-16636,5778,-16596,5870,-16589,5937,-16517,5891,-16353,5774,-16326,5650,-16353}},
+ {n="Limite de l'Angoisse",x=7024,y=-16846,z={7077,-16778,7036,-16749,6958,-16759,6914,-16786,6874,-16835,6867,-16939,7177,-16941,7187,-16813}},
+ {n="Forteresse de l'Arbre Mort",x=3123,y=-10160,z={3145,-10101,3081,-10121,3070,-10172,3110,-10220,3175,-10189,3174,-10116}},
+ {n="Poste d'Échange du Marécage de la Sève",x=3459,y=-10478,z={3481,-10421,3412,-10450,3412,-10532,3489,-10535,3516,-10500,3512,-10457}},
+ {n="Poste Frontière du Pré Lancinant",x=2958,y=-10800,z={2983,-10752,2913,-10771,2933,-10848,3002,-10843,3004,-10791}},
+ {n="Trou aux Arbres Morts",x=3279,y=-10319,z={3279,-10404,3354,-10391,3372,-10338,3358,-10255,3279,-10235,3211,-10247,3185,-10306,3204,-10373}},
+ {n="Marécage de la Sève",x=3600,y=-10475,z={3620,-10402,3582,-10403,3548,-10423,3537,-10450,3547,-10533,3577,-10549,3617,-10545,3657,-10510,3657,-10437,3644,-10408}},
+ {n="Eaux Furtives",x=3129,y=-10639,z={3183,-10585,3082,-10575,3065,-10629,3082,-10659,3074,-10687,3146,-10708,3190,-10689}},
+ {n="Ruines de Tryde",x=3281,y=-10641,z={3191,-10624,3214,-10715,3291,-10741,3352,-10731,3373,-10628,3355,-10578,3287,-10541,3251,-10549,3218,-10561}},
+ {n="Pré Lancinant",x=2798,y=-10576,z={2795,-10404,2751,-10412,2720,-10443,2703,-10608,2722,-10685,2813,-10747,2843,-10749,2876,-10694,2874,-10613,2894,-10553,2865,-10443}},
+ {n="Centre de Recherche de la Promenade des Grottes",x=551,y=-13516,z={591,-13447,508,-13457,478,-13534,535,-13570,610,-13585,624,-13497}},
+ {n="Forteresse de la Caverne Maudite",x=1345,y=-13837,z={1396,-13772,1295,-13783,1282,-13832,1314,-13901,1408,-13877}},
+ {n="Atelier des Bois du Champignon Géant",x=877,y=-14000,z={915,-13935,829,-13953,814,-14041,887,-14065,939,-14008}},
+ {n="Ferme des Ailes du Dépit",x=1040,y=-14474,z={1040,-14398,968,-14423,979,-14523,1070,-14549,1111,-14500,1086,-14436}},
+ {n="Avant-Poste Diplomatique du Tournant de la Continuité",x=1041,y=-14802,z={1044,-14750,993,-14773,1004,-14854,1090,-14847,1074,-14756}},
+ {n="Ailes du Dépit",x=699,y=-14462,z={590,-14696,676,-14592,788,-14413,900,-14377,910,-14312,841,-14251,731,-14225,674,-14247,489,-14261,490,-14699}},
+ {n="Bois du Champignon Géant",x=485,y=-13888,z={341,-14223,603,-14221,772,-14122,794,-14045,807,-13785,779,-13651,682,-13625,572,-13662,491,-13625,416,-13559,165,-13561,163,-14074}},
+ {n="Caverne Maudite",x=988,y=-13591,z={786,-13649,812,-13728,1111,-13746,1171,-13651,1190,-13579,1168,-13482,1091,-13436,986,-13442,953,-13513,803,-13599}},
+ {n="Promenade des Grottes",x=960,y=-13279,z={656,-13281,724,-13396,819,-13431,927,-13437,1048,-13321,1101,-13292,1200,-13279,1261,-13253,1263,-13122,660,-13121}},
+ {n="Point du Milieu",x=1600,y=-14402,z={1513,-14293,1457,-14377,1474,-14494,1503,-14522,1638,-14528,1723,-14504,1742,-14388,1721,-14296,1699,-14277}},
+ {n="Forteresse du Lac Majeure de Sève",x=1840,y=-13520,z={1872,-13469,1793,-13478,1816,-13569,1887,-13547}},
+ {n="Atelier du Valon des Souches",x=2317,y=-13681,z={2335,-13611,2245,-13659,2241,-13698,2278,-13750,2361,-13731,2390,-13689,2392,-13637}},
+ {n="Ferme de la Gorge Hantée",x=2656,y=-14324,z={2677,-14262,2610,-14295,2595,-14331,2617,-14386,2717,-14376,2714,-14294}},
+ {n="Lac Majeur de Sève",x=1984,y=-13585,z={2025,-13738,2059,-13692,2076,-13478,2034,-13431,1999,-13425,1942,-13441,1913,-13491,1922,-13558,1893,-13709,1948,-13738}},
+ {n="Gorge Hantée",x=2715,y=-13974,z={2585,-14159,2654,-14190,2849,-13988,2876,-13856,2838,-13768,2583,-13759,2555,-13959,2590,-14036}},
+ {n="Vallée des Cornes du Dragon",x=2252,y=-14554,z={2196,-14701,2323,-14742,2401,-14718,2449,-14677,2465,-14607,2436,-14561,2325,-14515,2212,-14382,2132,-14366,2049,-14418,2043,-14528}},
+ {n="Atelier des Cornes du Dragon",x=2326,y=-14801,z={2343,-14738,2275,-14757,2266,-14816,2308,-14864,2371,-14845,2386,-14757}},
+ {n="Ferme des Ruines de Cryton",x=1546,y=-15099,z={1555,-15050,1504,-15053,1498,-15130,1591,-15149,1596,-15075}},
+ {n="Forteresse de la Salle de la Montagne Empoisonnée",x=2634,y=-15285,z={2704,-15230,2636,-15215,2573,-15250,2563,-15319,2661,-15355,2696,-15305}},
+ {n="Impasse Maudite",x=1925,y=-14722,z={1865,-14862,2034,-14862,2061,-14803,2048,-14583,1929,-14591,1810,-14690,1792,-14737,1790,-14818,1825,-14851}},
+ {n="Caverne de la Montagne Empoisonnée",x=2576,y=-15194,z={2405,-15030,2299,-15050,2268,-15082,2247,-15137,2248,-15185,2295,-15208,2434,-15201,2478,-15231,2538,-15244,2560,-15330,2654,-15364,2730,-15306,2784,-15217,2870,-15189,2902,-15141,2884,-15074,2827,-15049,2563,-15023}},
+ {n="Giron du Démon",x=2246,y=-15512,z={2227,-15345,2158,-15362,2091,-15429,2086,-15538,2100,-15632,2134,-15673,2356,-15670,2406,-15569,2402,-15444,2315,-15362}},
+ {n="Poste Frontière de la Porte des Eaux",x=18967,y=-29845,z={18957,-29784,18930,-29788,18918,-29821,18937,-29887,19009,-29906,19016,-29816}},
+ {n="Forteresse de Loria",x=17520,y=-29999,z={17550,-29947,17471,-29943,17467,-29988,17512,-30006,17533,-30049,17568,-30055,17572,-29981}},
+ {n="Centre de Recherche des Étangs de Loria",x=19601,y=-30321,z={19660,-30337,19624,-30281,19553,-30262,19543,-30301,19579,-30360,19652,-30380}},
+ {n="Forteresse du Tourbillon",x=19113,y=-30641,z={19135,-30577,19065,-30601,19062,-30699,19146,-30706,19163,-30640}},
+ {n="Atelier de la Gorge des Vents",x=19282,y=-31439,z={19302,-31378,19232,-31379,19223,-31428,19292,-31494,19328,-31500,19340,-31425}},
+ {n="Gorge des Vents",x=19285,y=-31925,z={19276,-31702,19252,-31695,19105,-31748,19063,-31889,19052,-31992,19065,-32120,19184,-32155,19465,-32129,19518,-32096,19496,-31997,19505,-31937,19366,-31766}},
+ {n="Lac Supérieur",x=18559,y=-29914,z={18872,-30152,18863,-30007,18812,-29963,18800,-29917,18831,-29910,18864,-29829,18830,-29777,18651,-29765,18634,-29736,18634,-29681,18512,-29665,18474,-29616,18289,-29611,18255,-29648,18286,-29748,18314,-29754,18311,-29784,18261,-29842,18242,-29931,18247,-30023,18309,-30063,18384,-30036,18398,-30006,18421,-30005,18451,-30030,18486,-29995,18505,-30010,18503,-30049,18478,-30072,18476,-30140,18494,-30158,18654,-30175,18682,-30205,18751,-30199,18830,-30220,18870,-30181}},
+ {n="Trou du Silence",x=17473,y=-30311,z={17469,-30226,17427,-30232,17393,-30259,17374,-30311,17389,-30369,17484,-30396,17571,-30385,17532,-30244}},
+ {n="Poste d'Échange de Port-Loria",x=16572,y=-30004,z={16583,-29953,16532,-29941,16520,-29981,16538,-29999,16529,-30049,16612,-30067,16624,-29994}},
+ {n="Atelier de la Route des Vents",x=15765,y=-30322,z={15784,-30282,15712,-30259,15705,-30301,15742,-30359,15815,-30384,15825,-30343}},
+ {n="Ferme du Lac des Veilleurs de Songe",x=15104,y=-30643,z={15133,-30580,15065,-30612,15055,-30663,15066,-30706,15153,-30687}},
+ {n="Ferme de la Tricolonne",x=16410,y=-30643,z={16465,-30611,16372,-30579,16355,-30621,16378,-30691,16447,-30708}},
+ {n="Atelier de l'Étang de la Contemplation",x=15602,y=-31121,z={15625,-31068,15551,-31057,15542,-31111,15594,-31125,15611,-31174,15649,-31186,15661,-31098}},
+ {n="Criques Ensorcelées",x=14755,y=-30464,z={14808,-30792,14840,-30382,14953,-30157,14919,-30080,14825,-30078,14716,-30119,14577,-30458,14558,-30822,14628,-30849}},
+ {n="Lac des Veilleurs de Songe",x=15435,y=-30346,z={15200,-30547,15271,-30584,15415,-30563,15482,-30520,15626,-30544,15678,-30507,15689,-30428,15669,-30248,15624,-30231,15541,-30233,15504,-30130,15447,-30108,15381,-30107,15272,-30167,15195,-30306,15180,-30439}},
+ {n="Montagne du Profond Sommeil",x=16256,y=-30153,z={16292,-29880,16188,-29933,16102,-30022,16044,-30115,16047,-30222,16087,-30341,16202,-30418,16280,-30429,16418,-30385,16448,-30325,16468,-30207,16453,-30009,16420,-29931,16381,-29890}},
+ {n="Route des Vents",x=16054,y=-30578,z={16399,-30909,16429,-30878,16416,-30824,16294,-30645,16284,-30551,16202,-30417,16087,-30340,16000,-30323,15907,-30344,15766,-30255,15708,-30246,15680,-30284,15689,-30424,15740,-30481,15890,-30492,16115,-30535,16090,-30632,16165,-30775,16256,-30810}},
+ {n="Centre de Recherche des Sources des Cutes",x=14483,y=-31760,z={14546,-31736,14507,-31707,14433,-31697,14421,-31748,14526,-31823}},
+ {n="Poste Frontière de la Porte de la Liberté",x=14962,y=-31763,z={15022,-31742,14935,-31698,14908,-31744,14902,-31800,15008,-31827}},
+ {n="Forteresse des Sources Agitées des Cutes",x=14323,y=-32240,z={14342,-32203,14275,-32179,14264,-32221,14298,-32276,14368,-32301,14381,-32254}},
+ {n="Poste d'Échange de Tupile",x=14149,y=-32721,z={14168,-32654,14100,-32689,14111,-32787,14194,-32768,14198,-32699}},
+ {n="Atelier des Cimes Jumelles",x=14961,y=-32720,z={14997,-32673,14912,-32662,14905,-32707,14962,-32769,15010,-32778,15017,-32704}},
+ {n="Vallée des Torbaks",x=13950,y=-31683,z={13877,-31837,13952,-31801,14075,-31691,14127,-31557,14103,-31540,13862,-31528,13784,-31572,13773,-31704}},
+ {n="Sources des Cutes",x=14248,y=-31846,z={14253,-31723,14238,-31758,14166,-31763,14162,-31828,14125,-31853,14100,-31946,14125,-31982,14168,-31994,14345,-31997,14385,-31984,14397,-31830,14385,-31730,14333,-31695}},
+ {n="Sources Agitées des Cutes",x=14312,y=-32090,z={14375,-32032,14286,-32018,14251,-32033,14228,-32084,14241,-32129,14308,-32159,14369,-32149,14396,-32103}},
+ {n="Porte de la Liberté",x=14954,y=-31931,z={15032,-31838,14962,-31825,14874,-31845,14813,-31897,14814,-31940,14890,-32020,15061,-32033,15095,-31929,15094,-31876}},
+ {n="Cimes Jumelles",x=14820,y=-32737,z={14869,-32679,14816,-32675,14764,-32698,14748,-32742,14774,-32796,14837,-32795,14873,-32777,14891,-32720}},
+ {n="Crevasse de la Dissension",x=15038,y=-33109,z={15077,-32936,14987,-32940,14900,-33088,14903,-33238,15005,-33281,15156,-33269,15176,-33198}},
+ {n="Atelier du Lac des Sources",x=14800,y=-33680,z={14854,-33658,14824,-33630,14750,-33621,14746,-33666,14812,-33732,14849,-33740}},
+ {n="Poste Frontière de la Porte de la Générosité",x=14627,y=-34160,z={14657,-34097,14581,-34128,14592,-34222,14673,-34218}},
+ {n="Poste d'Échange du Porche des Sources",x=15281,y=-34157,z={15300,-34120,15229,-34095,15222,-34144,15263,-34194,15326,-34220,15339,-34174}},
+ {n="Ferme de Corrie Finley",x=14648,y=-34645,z={14697,-34614,14613,-34578,14599,-34616,14617,-34690,14688,-34711}},
+ {n="Atelier des Colonnes de la Méditation",x=15770,y=-34641,z={15826,-34608,15728,-34578,15715,-34618,15738,-34690,15808,-34704}},
+ {n="Plaine Perdue",x=15368,y=-33771,z={15497,-33660,15435,-33620,15372,-33612,15311,-33633,15217,-33720,15211,-33758,15247,-33856,15301,-33904,15349,-33921,15475,-33920,15524,-33853}},
+ {n="Porche des Sources",x=15267,y=-33999,z={15311,-33927,15277,-33909,15234,-33910,15207,-33938,15192,-34008,15224,-34078,15278,-34089,15333,-34062,15342,-33961}},
+ {n="Lac des Sources",x=15024,y=-33969,z={15114,-33881,15116,-33847,15042,-33835,15027,-33803,14954,-33774,14897,-33808,14885,-33850,14895,-33991,14951,-34046,14970,-34122,14961,-34149,14977,-34163,15114,-34159,15122,-34144,15112,-34108,15125,-34071,15163,-34046,15131,-34015}},
+ {n="Lacs du Sud",x=15600,y=-34633,z={15675,-34574,15641,-34556,15578,-34553,15528,-34577,15515,-34607,15537,-34697,15560,-34713,15668,-34707,15686,-34648}},
+ {n="Colonnes de la Méditation",x=15926,y=-34627,z={15925,-34544,15857,-34570,15842,-34644,15857,-34694,15934,-34715,15980,-34697,16010,-34645,16005,-34585,15987,-34555,15965,-34539}},
+ {n="Avant-Poste Diplomatique des Pics Instables",x=18323,y=-33679,z={18379,-33657,18347,-33628,18271,-33620,18267,-33664,18329,-33732,18369,-33739}},
+ {n="Atelier des Sables de la Perdition",x=17507,y=-34002,z={17532,-33943,17470,-33959,17474,-34062,17543,-34062,17552,-34000}},
+ {n="Pôle Magique de la Rivest",x=18172,y=-34001,z={18227,-33976,18129,-33939,18118,-33976,18137,-34046,18207,-34063}},
+ {n="Centre de Recherche de la Promenade Caverneuse",x=17841,y=-34320,z={17862,-34282,17791,-34260,17783,-34300,17818,-34356,17885,-34379,17898,-34330}},
+ {n="Forteresse du Bourbier de la Misère",x=17362,y=-34477,z={17401,-34435,17312,-34419,17303,-34469,17374,-34530,17405,-34535,17420,-34464}},
+ {n="Pics Instables",x=18057,y=-33597,z={17876,-33653,17899,-33703,18054,-33719,18098,-33742,18201,-33736,18238,-33663,18237,-33599,18229,-33562,18122,-33452,17960,-33452}},
+ {n="Lagon à la Dérive",x=17924,y=-33926,z={18072,-34053,18076,-33875,18063,-33809,18010,-33776,17939,-33800,17886,-33844,17848,-33843,17834,-33865,17847,-33889,17806,-33938,17773,-34011,17810,-34063,17829,-34075,18050,-34074}},
+ {n="Bourbier de la Misère",x=17359,y=-34558,z={17498,-34719,17564,-34726,17597,-34702,17605,-34654,17594,-34569,17517,-34443,17441,-34403,17243,-34389,17178,-34395,17121,-34433,17113,-34491,17152,-34544,17380,-34596}},
+ {n="Promenade Caverneuse",x=17725,y=-34644,z={17848,-34428,17815,-34411,17773,-34423,17790,-34499,17778,-34528,17729,-34613,17564,-34741,17539,-34795,17554,-34854,17731,-34877,17792,-34572,17902,-34502,17910,-34475,17906,-34455}},
+ {n="Cercle Enchanté",x=18299,y=-34019,z={18273,-34040,18299,-34067,18332,-34072,18344,-34045,18335,-34002,18305,-33966,18271,-33967,18254,-33999}},
+ {n="Poste Frontière des Landes Obscures",x=15912,y=-32245,z={15937,-32180,15865,-32219,15853,-32290,15882,-32310,15942,-32310,15970,-32286,15962,-32211}},
+ {n="Atelier de l'Ile de la Fragilité",x=17993,y=-32408,z={18003,-32354,17946,-32375,17940,-32452,18016,-32462,18044,-32431,18046,-32359}},
+ {n="Atelier des Sables",x=16416,y=-32575,z={16429,-32527,16379,-32550,16358,-32583,16376,-32622,16419,-32620,16473,-32593,16473,-32535}},
+ {n="Ferme de Farely",x=17679,y=-32713,z={17692,-32650,17622,-32679,17629,-32723,17665,-32775,17736,-32745,17721,-32676}},
+ {n="Poste d'Échange de Vertval",x=16729,y=-32861,z={16719,-32811,16673,-32816,16667,-32871,16685,-32911,16790,-32894,16778,-32834}},
+ {n="Ferme de Windermeer",x=15916,y=-33192,z={15906,-33149,15861,-33155,15853,-33217,15912,-33235,15977,-33208,15979,-33163}},
+ {n="Avendale",x=18095,y=-31033,z={18205,-31026,18136,-30969,18092,-30982,18070,-30957,18065,-30917,18033,-30904,17995,-30957,17957,-30979,17952,-31013,18024,-31043,18023,-31120,18048,-31162,18201,-31132,18237,-31099,18239,-31044}},
+ {n="Crystabell",x=17887,y=-31885,z={17957,-31775,17915,-31745,17902,-31763,17927,-31800,17869,-31829,17780,-31805,17777,-31841,17839,-31932,17872,-32025,17960,-32018,17977,-31985,17905,-31970,17915,-31882,17990,-31847,17991,-31787}},
+ {n="Fairhaven",x=17192,y=-32990,z={17288,-32808,17257,-32803,17217,-32833,17116,-32741,17070,-32736,17055,-32771,17097,-32873,17084,-32905,16989,-32929,16987,-32979,17063,-33020,17062,-33122,17106,-33143,17154,-33125,17174,-33067,17215,-33067,17221,-33224,17256,-33243,17300,-33236,17331,-33126,17398,-33093,17379,-32951}},
+ {n="Windermeer",x=15566,y=-32968,z={15710,-32950,15720,-32868,15618,-32801,15480,-32808,15460,-32833,15448,-32956,15413,-33035,15417,-33123,15510,-33129,15537,-33050,15593,-33043,15645,-33059,15699,-33027}},
+ {n="Landes Obscures",x=16140,y=-31892,z={15778,-32018,15816,-32075,16047,-32175,16107,-32178,16199,-32134,16244,-32035,16348,-31992,16380,-31937,16446,-31904,16466,-31845,16501,-31820,16502,-31773,16399,-31633,16280,-31606,15815,-31891}},
+ {n="Lac de l'Ile",x=17608,y=-32202,z={17383,-32041,17360,-32106,17301,-32132,17284,-32232,17356,-32351,17512,-32446,17615,-32482,17702,-32481,17819,-32385,17820,-32339,17901,-32325,17890,-32216,17932,-32099,17902,-32087,17888,-32112,17870,-32112,17820,-32071,17815,-32018,17829,-31967,17813,-31922,17507,-31953}},
+ {n="Eaux Obscures",x=18384,y=-32884,z={18264,-32586,18276,-32766,18347,-32796,18342,-32818,18264,-32852,18212,-32964,18211,-33132,18237,-33232,18310,-33292,18484,-33221,18518,-33163,18563,-33029,18556,-32948,18485,-32851,18476,-32796,18544,-32747,18560,-32600,18532,-32546,18449,-32483,18392,-32476,18342,-32478}},
+ {n="Camp Maraudeur",x=15998,y=-33712,z={15969,-33720,15990,-33746,16017,-33741,16036,-33708,16028,-33681,15961,-33689}},
+ {n="Camp Karavan du Lac d'Olkern",x=25665,y=-30469,z={25726,-30386,25616,-30433,25588,-30526,25642,-30551,25732,-30496,25742,-30415}},
+ {n="Camp Kami du Lac d'Olkern",x=24913,y=-29706,z={24961,-29738,25006,-29697,25004,-29628,24920,-29608,24828,-29664,24826,-29803,24893,-29801}},
+ {n="Aubermouth",x=21197,y=-33845,z={21191,-33754,21138,-33765,21115,-33795,21114,-33887,21142,-33930,21264,-33924,21283,-33872,21268,-33784,21231,-33755}},
+ {n="Barkdell",x=22148,y=-33838,z={22224,-33764,22141,-33746,22107,-33772,22067,-33819,22058,-33900,22086,-33922,22159,-33930,22191,-33913,22236,-33867}},
+ {n="Hobwelly",x=22806,y=-33512,z={22825,-33429,22720,-33456,22700,-33477,22698,-33528,22724,-33582,22748,-33595,22881,-33556,22909,-33520,22913,-33489,22862,-33429}},
+ {n="Waverton",x=21355,y=-34633,z={21410,-34556,21319,-34554,21274,-34598,21269,-34683,21291,-34706,21367,-34718,21428,-34684,21447,-34625}},
+ {n="Dingleton",x=22633,y=-34638,z={22668,-34547,22591,-34551,22545,-34593,22533,-34625,22591,-34719,22709,-34729,22732,-34702,22722,-34592,22697,-34558}},
+ {n="Pôle Magique de la Souche Flétrie",x=11934,y=-5191,z={11992,-5209,11977,-5145,11903,-5137,11876,-5189,11881,-5235,11935,-5245}},
+ {n="Atelier de Gu-Qin",x=11268,y=-4868,z={11290,-4818,11220,-4825,11218,-4877,11249,-4919,11309,-4899,11318,-4849}},
+ {n="Ferme du Labyrinthe Condamné",x=9996,y=-4879,z={10051,-4830,9958,-4826,9942,-4898,9957,-4931,10050,-4929}},
+ {n="Forteresse de l'Arc Caché",x=10628,y=-4715,z={10644,-4665,10578,-4668,10575,-4751,10612,-4764,10670,-4757,10681,-4697}},
+ {n="Centre de Recherche de Gu-Qin",x=11776,y=-4544,z={11818,-4495,11740,-4500,11727,-4532,11745,-4593,11807,-4592,11825,-4554}},
+ {n="Atelier du Dôme des Ombres",x=11112,y=-4231,z={11134,-4177,11071,-4176,11059,-4254,11108,-4285,11153,-4277,11166,-4229}},
+ {n="Poste Frontière du Lac Dissimulé",x=10639,y=-4243,z={10698,-4189,10589,-4184,10580,-4299,10698,-4303}},
+ {n="Promontoire des Kipees",x=9849,y=-4553,z={9850,-4495,9791,-4515,9787,-4529,9801,-4560,9851,-4550,9850,-4575,9818,-4587,9842,-4615,9877,-4606,9911,-4558,9891,-4503}},
+ {n="Lac Dissimulé",x=10319,y=-4244,z={10320,-4164,10284,-4169,10256,-4193,10231,-4256,10248,-4301,10286,-4326,10341,-4329,10397,-4295,10407,-4226,10383,-4159}},
+ {n="Arc Caché",x=10866,y=-4563,z={11022,-4521,10970,-4479,10862,-4461,10763,-4472,10717,-4503,10697,-4554,10729,-4628,10813,-4660,10876,-4666,10949,-4653,11014,-4617,11035,-4561}},
+ {n="Souche Flétrie",x=11667,y=-5121,z={11626,-4973,11537,-5021,11542,-5147,11573,-5226,11690,-5269,11727,-5255,11777,-5197,11802,-5093,11716,-4979}},
+ {n="Zora",x=8628,y=-2871,z={8543,-2712,8538,-2745,8499,-2746,8494,-2778,8441,-2768,8430,-2816,8506,-2828,8506,-3019,8603,-3010,8627,-2987,8627,-3009,8658,-3021,8680,-3015,8681,-2988,8697,-2989,8701,-3049,8741,-3048,8740,-3014,8767,-3005,8771,-2976,8818,-2974,8825,-2958,8818,-2941,8768,-2928,8774,-2826,8813,-2818,8815,-2788,8745,-2733,8735,-2694,8705,-2697,8685,-2739,8638,-2745,8582,-2746,8576,-2714}},
+ {n="Hoï-Cho",x=9623,y=-3509,z={9437,-3425,9462,-3647,9497,-3685,9537,-3689,9572,-3661,9582,-3626,9636,-3620,9626,-3570,9656,-3529,9704,-3529,9739,-3475,9806,-3457,9811,-3423,9787,-3406,9741,-3415,9729,-3382,9701,-3386,9697,-3331,9659,-3329,9587,-3367,9477,-3390}},
+ {n="Jen-Laï",x=8775,y=-3689,z={8702,-3508,8697,-3548,8668,-3550,8667,-3575,8593,-3576,8596,-3615,8627,-3616,8655,-3674,8664,-3732,8623,-3745,8621,-3777,8699,-3821,8703,-3870,8740,-3866,8770,-3835,8850,-3826,8863,-3854,8896,-3854,8958,-3778,8958,-3746,8934,-3708,8904,-3703,8897,-3656,8835,-3625,8841,-3584,8782,-3575,8767,-3545,8739,-3540,8735,-3507}},
+ {n="Min-Cho",x=9941,y=-4156,z={9767,-4062,9765,-4098,9816,-4142,9810,-4176,9747,-4223,9750,-4258,9785,-4293,9818,-4300,9815,-4350,9863,-4348,9932,-4306,9986,-4360,10023,-4357,10051,-4298,10118,-4263,10135,-4231,10109,-4205,10024,-4177,10019,-4136,9924,-4136,9898,-4086,9891,-4017,9863,-4017,9856,-3953,9819,-3971}},
+ {n="Atelier de Qai-Du",x=10318,y=-3759,z={10371,-3713,10273,-3707,10264,-3812,10369,-3810}},
+ {n="Eaux Paisibles",x=8883,y=-3286,z={8820,-3358,8873,-3372,8942,-3351,8968,-3279,8945,-3224,8888,-3199,8817,-3215,8798,-3270,8802,-3327}},
+ {n="Escarpement Moussu",x=9204,y=-3865,z={9021,-3744,8991,-3780,8972,-3883,9020,-3958,9115,-3987,9173,-3987,9206,-3939,9274,-3895,9368,-3907,9426,-3884,9435,-3847,9420,-3801,9346,-3755,9307,-3754,9200,-3794,9114,-3758}},
+ {n="Mare des Mektoubs",x=9841,y=-3760,z={9872,-3686,9795,-3696,9768,-3722,9756,-3778,9801,-3830,9868,-3834,9905,-3819,9927,-3748,9916,-3715}},
+ {n="Chutes Mystiques",x=9525,y=-4233,z={9464,-4276,9485,-4300,9573,-4287,9584,-4221,9537,-4166,9502,-4165,9467,-4201}},
+ {n="Ferme du Bout des Terres",x=11762,y=-3921,z={11821,-3860,11709,-3860,11703,-3971,11818,-3982}},
+ {n="Forteresse de Sai-Shun",x=11283,y=-3595,z={11306,-3544,11235,-3558,11228,-3618,11253,-3646,11328,-3638,11338,-3569}},
+ {n="Atelier de l'Étang Vierge",x=10789,y=-3453,z={10813,-3403,10752,-3407,10737,-3470,10765,-3503,10835,-3491,10842,-3439}},
+ {n="Poste Frontière de la Main Géante",x=10157,y=-3281,z={10216,-3224,10113,-3224,10097,-3338,10206,-3336}},
+ {n="Atelier du Grand Tunnel Rocailleux",x=11922,y=-3118,z={11946,-3064,11873,-3078,11867,-3140,11901,-3171,11970,-3154,11978,-3088}},
+ {n="Poste d'Échange du Grand Tunnel Rocailleux",x=11429,y=-3109,z={11480,-3068,11398,-3060,11376,-3095,11411,-3159,11473,-3156}},
+ {n="Vallée des Palmiers",x=10454,y=-3380,z={10349,-3407,10332,-3474,10358,-3513,10423,-3543,10496,-3526,10630,-3430,10637,-3287,10589,-3253,10469,-3269,10436,-3220,10359,-3224,10333,-3270,10264,-3330,10264,-3351}},
+ {n="Étang Vierge",x=10760,y=-3762,z={10650,-3743,10655,-3793,10725,-3833,10758,-3878,10795,-3884,10824,-3869,10873,-3809,10872,-3685,10841,-3643,10781,-3641,10707,-3700,10667,-3710}},
+ {n="Boissclave",x=10497,y=-4062,z={10411,-4060,10397,-4092,10445,-4120,10465,-4164,10483,-4169,10534,-4140,10577,-4139,10595,-4094,10571,-4009,10496,-3955,10424,-3959}},
+ {n="Lac aux Oiseaux",x=11611,y=-3449,z={11528,-3390,11521,-3463,11547,-3522,11591,-3567,11627,-3573,11656,-3555,11697,-3487,11694,-3346,11620,-3326}},
+ {n="Grand Tunnel Rocailleux",x=11693,y=-3117,z={11611,-3125,11588,-3188,11594,-3245,11612,-3276,11663,-3291,11769,-3259,11823,-3104,11744,-2969,11690,-2944,11611,-2960,11569,-2997,11563,-3054}},
+ {n="Camp Maraudeur",x=10837,y=-3060,z={10809,-3075,10819,-3089,10865,-3091,10877,-3074,10871,-3028,10801,-3030,10794,-3055}},
+ {n="Atelier des Ruines de Zo-Kian",x=11262,y=-2633,z={11284,-2575,11220,-2583,11216,-2672,11271,-2691,11309,-2671,11311,-2613}},
+ {n="Forteresse de la Vallée Perdue",x=10632,y=-2651,z={10631,-2594,10577,-2629,10576,-2685,10644,-2707,10688,-2658,10681,-2608}},
+ {n="Atelier de la Souche Capitale",x=11297,y=-2176,z={11320,-2126,11253,-2136,11247,-2210,11300,-2225,11341,-2217,11349,-2168}},
+ {n="Forteresse de la Contemplation",x=10790,y=-2175,z={10813,-2121,10747,-2127,10734,-2181,10758,-2228,10815,-2228,10846,-2193}},
+ {n="Ferme de la Souche Flétrie",x=11767,y=-1848,z={11775,-1792,11727,-1795,11712,-1855,11750,-1904,11821,-1888,11822,-1835}},
+ {n="Souche Capitale",x=11507,y=-1917,z={11646,-1893,11563,-1782,11473,-1764,11424,-1772,11380,-1806,11363,-1902,11380,-1991,11511,-2071,11553,-2063,11628,-2012,11651,-1961}},
+ {n="Vallée Perdue",x=10107,y=-2132,z={9867,-1910,9784,-2118,9777,-2259,9805,-2345,9957,-2382,10026,-2373,10130,-2453,10152,-2511,10187,-2544,10265,-2547,10367,-2471,10430,-2397,10437,-2289,10346,-2207,10280,-2211,10241,-2189,10221,-2142,10239,-2018,10202,-1950,10262,-1890,10278,-1844,10254,-1737,9843,-1718}},
+ {n="Promontoire du Désespoir",x=11808,y=-2513,z={11503,-2691,11567,-2715,11654,-2720,11758,-2703,11936,-2639,12030,-2628,12114,-2598,12133,-2497,12094,-2401,11968,-2307,11671,-2325,11566,-2406,11506,-2487,11483,-2630}},
+ {n="Camp secret de Pei-Ruz",x=11858,y=-1305,z={11761,-1218,11742,-1288,11771,-1367,11852,-1400,11973,-1341,11964,-1210}},
+ {n="Poste Frontière de l'Arc des Kinchers",x=9689,y=-2948,z={9715,-2895,9650,-2904,9633,-2941,9647,-2999,9735,-3002,9744,-2930}},
+ {n="Atelier du Lac Poussiéreux",x=9205,y=-2636,z={9232,-2580,9148,-2587,9148,-2659,9175,-2687,9228,-2691,9254,-2671,9262,-2611}},
+ {n="Avant-Poste Diplomatique du Croisement du Démon",x=9839,y=-2479,z={9896,-2426,9791,-2425,9781,-2532,9890,-2533}},
+ {n="Ferme de la Montagne aux Cornes",x=9346,y=-2146,z={9355,-2096,9305,-2094,9291,-2147,9319,-2199,9401,-2180,9398,-2119}},
+ {n="Montagne aux Cornes",x=9511,y=-2294,z={9581,-2243,9535,-2210,9503,-2209,9437,-2239,9422,-2302,9430,-2341,9491,-2379,9564,-2360,9601,-2300}},
+ {n="Lac Poussiéreux",x=9355,y=-2480,z={9433,-2495,9417,-2429,9337,-2403,9306,-2419,9277,-2481,9294,-2543,9319,-2556,9403,-2549}},
+ {n="Arc des Kinchers",x=9483,y=-2965,z={9532,-2947,9489,-2899,9446,-2906,9426,-2932,9431,-3007,9489,-3031,9539,-3020}},
+ {n="Camp de Pei-Ruz",x=10050,y=-2594,z={10039,-2582,10035,-2608,10063,-2606,10064,-2581}},
+ {n="Centre de Recherche de Jen-Laï",x=8243,y=-3597,z={8299,-3541,8190,-3545,8186,-3653,8291,-3653}},
+ {n="Forteresse de l'Horizon",x=7908,y=-2954,z={7943,-2899,7861,-2900,7853,-2988,7904,-3009,7962,-2985}},
+ {n="Forteresse de la Lande Tachetée",x=7585,y=-2491,z={7611,-2442,7541,-2450,7531,-2519,7563,-2540,7630,-2541,7640,-2485}},
+ {n="Poste Frontière de la Lande Tachetée",x=8232,y=-2309,z={8255,-2254,8189,-2255,8178,-2331,8225,-2364,8270,-2360,8286,-2318}},
+ {n="Ferme de Désertstock",x=7594,y=-1989,z={7618,-1930,7546,-1933,7536,-2017,7584,-2047,7624,-2044,7652,-2013}},
+ {n="Atelier de l'Arrière-Pays",x=7110,y=-1994,z={7169,-1939,7064,-1941,7050,-1990,7089,-2050,7169,-2022}},
+ {n="Ferme de Ni-Jing",x=8575,y=-1671,z={8624,-1620,8541,-1612,8513,-1666,8530,-1717,8574,-1729,8637,-1690}},
+ {n="Arrière Pays",x=7191,y=-1997,z={7331,-2194,7328,-2066,7405,-2019,7395,-1901,7425,-1883,7440,-1844,7485,-1828,7486,-1726,7204,-1613,6978,-1708,6891,-1919,6895,-2122,6981,-2343,7010,-2366,7101,-2380,7140,-2362,7223,-2362,7251,-2313,7231,-2269,7237,-2216,7290,-2223}},
+ {n="Désertstock",x=7513,y=-2236,z={7476,-2099,7450,-2097,7384,-2142,7377,-2283,7479,-2372,7541,-2386,7623,-2319,7653,-2238,7650,-2202,7620,-2137,7587,-2111,7502,-2085}},
+ {n="Lande Tachetée",x=7868,y=-2412,z={7849,-2270,7805,-2276,7740,-2316,7713,-2364,7730,-2518,7772,-2554,7907,-2552,7948,-2537,7984,-2509,8023,-2402,7994,-2334,7933,-2291}},
+ {n="Porte de la Lande Tachetée",x=8081,y=-2325,z={8117,-2244,8035,-2261,8012,-2297,8017,-2358,8038,-2393,8108,-2406,8150,-2378,8141,-2276}},
+ {n="Impasse des Hautes Terres",x=8246,y=-1835,z={8252,-1775,8200,-1787,8187,-1810,8198,-1834,8250,-1827,8254,-1850,8222,-1857,8217,-1877,8242,-1896,8288,-1879,8304,-1851,8279,-1789}},
+ {n="Vallon des Espérances",x=8074,y=-3286,z={8071,-3345,8135,-3315,8122,-3289,8070,-3289,8070,-3269,8103,-3251,8079,-3226,8038,-3236,8014,-3269,8038,-3324}},
+ {n="Qaï Lo",x=7284,y=-4395,z={7255,-4464,7335,-4449,7336,-4423,7357,-4413,7357,-4384,7326,-4352,7297,-4346,7293,-4323,7218,-4342,7211,-4416}},
+ {n="Sheng Wo",x=7761,y=-4879,z={7748,-4812,7712,-4833,7696,-4895,7710,-4929,7772,-4945,7825,-4891,7825,-4863,7807,-4827}},
+ {n="Nen Xing",x=8398,y=-4587,z={8385,-4491,8347,-4508,8336,-4574,8384,-4671,8406,-4685,8455,-4607,8460,-4543,8447,-4506}},
+ {n="Koï Zun",x=7443,y=-5360,z={7426,-5303,7393,-5313,7383,-5377,7393,-5411,7452,-5418,7493,-5393,7503,-5345,7488,-5310}},
+ {n="Yin Piang",x=8401,y=-5200,z={8340,-5183,8352,-5250,8413,-5261,8463,-5246,8463,-5178,8445,-5149,8384,-5139,8353,-5150}},
+}}

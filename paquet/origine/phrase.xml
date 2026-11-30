@@ -94,14 +94,14 @@
     </group>
   </template>
   <template name="template_phrase_action_icon_list" id="" dbentry="">
-    <group type="list_sheet_icon_phrase" nature="sphrase" id="#id" value="#dbentry" array="false" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" wspace="4" hspace="4" dragable="true" rowmax="32" lmargin="10" tmargin="2" bmargin="0" onclick_r="open_help_auto" oncandrag="phrase_can_drag_castable" auto_grayed="true">
+    <group type="list_sheet_icon_phrase" nature="sphrase" id="#id" value="#dbentry" array="false" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" wspace="4" hspace="4" dragable="true" rowmax="32" lmargin="10" tmargin="2" bmargin="0" onclick_r="proc" params_r="memory_phrase_check" menu_r="ui:interface:cm_memory_phrase" oncandrag="phrase_can_drag_castable" auto_grayed="true">
       <ctrl style="skin_scroll" id="scroll_row" posref="TL TL" target_stepy="26" />
     </group>
     <view type="bitmap" id="sep1" posparent="#id" posref="BL TL" scale="true" sizeref="w" h="2" y="0" texture="W_line_hor.tga" />
     <link expr="eq(@UI:SAVE:PHRASE:BOOK_AS_LIST_TEXT,0)" target="#id:active,sep1:active" />
   </template>
   <template name="template_phrase_action_text_list" id="" dbentry="">
-    <group type="list_sheet_text_phrase" nature="sphrase" id="#id" value="#dbentry" array="false" child_resize_h="false" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" hspace="4" selection="false" onclick_r="open_help_auto" oncandrag="phrase_can_drag_castable" xitem="2" yitem="-2" xtext="30" ytext="-2" dragable="true" auto_grayed="true" gray_text_with_ctrl="true" over_color="%bot_chat_sheet_selection_normal" over_col_pushed="%bot_chat_sheet_selection_pushed" over_col_over="%bot_chat_sheet_selection_over" color="255 255 255 255" fontsize="8" shadow="true" multi_line="true" multi_line_space="0">
+    <group type="list_sheet_text_phrase" nature="sphrase" id="#id" value="#dbentry" array="false" child_resize_h="false" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" hspace="4" selection="false" onclick_r="proc" params_r="memory_phrase_check" menu_r="ui:interface:cm_memory_phrase" oncandrag="phrase_can_drag_castable" xitem="2" yitem="-2" xtext="30" ytext="-2" dragable="true" auto_grayed="true" gray_text_with_ctrl="true" over_color="%bot_chat_sheet_selection_normal" over_col_pushed="%bot_chat_sheet_selection_pushed" over_col_over="%bot_chat_sheet_selection_over" color="255 255 255 255" fontsize="8" shadow="true" multi_line="true" multi_line_space="0">
       <ctrl style="skin_scroll" id="scroll_row" posref="TL TL" target_stepy="30" />
       <group id="list" max_sizeref="h" max_sizeparent="parent" max_h="0" sizeref="w" posref="TL TL" x="8" y="0" w="-16" />
     </group>

@@ -36,7 +36,7 @@ def lire(chemin):
         return f.read()
 
 
-def modloader_installe(user, version="1.5.0"):
+def modloader_installe(user, version="1.12.0"):
     """Un Mod Loader de cette version dans user, deja sans sa barre."""
     with open(os.path.join(user, "modloader.lua"), "wb") as f:
         f.write(f'ModLoader.VERSION = "{version}"\n'.encode() + moteur.MARQUE_BARRE)
@@ -118,7 +118,7 @@ class TestMoteur(unittest.TestCase):
 
     def test_cartes_telechargees_et_verifiees(self):
         # Un serveur local sert site-domaine/padui/cartes, a la place de xiom.be.
-        dossier = os.path.expanduser("~/jeu/ryzom/xiom-dev/site-domaine/padui/cartes")
+        dossier = os.path.expanduser("~/jeu/ryzom/xiom-dev/site-domaine/padui/cartes/mipmaps")
         gestion = functools.partial(http.server.SimpleHTTPRequestHandler, directory=dossier)
         gestion.log_message = lambda *a: None
         serveur = http.server.ThreadingHTTPServer(("127.0.0.1", 0), gestion)
@@ -130,8 +130,17 @@ class TestMoteur(unittest.TestCase):
                                          adresse=f"http://127.0.0.1:{serveur.server_port}/")
             vus = []
             fichiers = moteur.fabriquer(paquet, ["cartes"], progression=lambda n, r, t: vus.append(r))
-            self.assertIn("tryker_map.png", fichiers)
+            self.assertIn("tryker_map.dds", fichiers)
+            self.assertNotIn("tryker_map.png", fichiers)
             self.assertIn("elke_cartes_LICENSE.txt", fichiers)
+            # DDS DXT1 en puissance de 2 avec mipmaps (cartes_dds.py, 19/11) :
+            # 8192 x 8192, 14 niveaux, caps COMPLEX | TEXTURE | MIPMAP.
+            dds = fichiers["tryker_map.dds"]
+            self.assertEqual(dds[:4], b"DDS ")
+            self.assertEqual(dds[84:88], b"DXT1")
+            self.assertEqual(struct.unpack_from("<III", dds, 8), (0xA1007, 8192, 8192))
+            self.assertEqual(struct.unpack_from("<I", dds, 28)[0], 14)
+            self.assertEqual(struct.unpack_from("<I", dds, 108)[0], 0x401008)
             self.assertEqual(vus[-1], sum(f["taille"] for f in cartes["telecharger"]["fichiers"]))
             # Une empreinte fausse : le fichier est refuse.
             cartes["telecharger"] = dict(cartes["telecharger"], fichiers=[
@@ -140,6 +149,70 @@ class TestMoteur(unittest.TestCase):
                 moteur.fabriquer(paquet, ["cartes"])
         finally:
             serveur.shutdown()
+
+    def test_textures_doublon_de_casse(self):
+        # 18/11 (Naoloute, Windows) : l'ancienne liste avait 75_CM.ig et
+        # 75_cm.ig, la nouvelle seulement 75_CM.ig. Sous Windows c'est le meme
+        # fichier (simule ici par un lien physique) : le nettoyage ne doit pas
+        # effacer le fichier garde ; deux vrais fichiers (Linux) : l'ancien part.
+        def paquet_xz(dossier, nom, contenus):
+            tampon = io.BytesIO()
+            with tarfile.open(fileobj=tampon, mode="w:xz") as tar:
+                for n, c in contenus.items():
+                    info = tarfile.TarInfo(n)
+                    info.size = len(c)
+                    tar.addfile(info, io.BytesIO(c))
+            with open(os.path.join(dossier, nom), "wb") as f:
+                f.write(tampon.getvalue())
+            return {"nom": nom, "noms": sorted(contenus), "octets": sum(map(len, contenus.values())),
+                    "taille": len(tampon.getvalue()), "sha256": hashlib.sha256(tampon.getvalue()).hexdigest()}
+
+        for windows in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                site, profil, temp = (os.path.join(tmp, n) for n in ("site", "profil", "temp"))
+                user = os.path.join(profil, "user")
+                for d in (site, user):
+                    os.makedirs(d)
+                jeux = {"hd": [paquet_xz(site, "hd-001.tar.xz", {"a.dds": b"a-hd"})],
+                        "creatif": [paquet_xz(site, "creatif-001.tar.xz", {"75_CM.ig": b"zone-fusionnee"})]}
+                with open(os.path.join(site, "textures.json"), "w", encoding="utf-8") as f:
+                    json.dump({"version": "2", "jeux": jeux}, f)
+                # L'installation d'avant : HD + creatif, les deux noms dans la fiche.
+                with open(os.path.join(user, "75_CM.ig"), "wb") as f:
+                    f.write(b"ancienne-zone")
+                if windows:
+                    os.link(os.path.join(user, "75_CM.ig"), os.path.join(user, "75_cm.ig"))
+                else:
+                    with open(os.path.join(user, "75_cm.ig"), "wb") as f:
+                        f.write(b"zone-du-18")
+                with open(os.path.join(user, moteur.FICHE_TEXTURES), "w", encoding="utf-8") as f:
+                    json.dump({"jeu": "creatif", "version": "1", "rangement": 1, "paquets": {},
+                               "fichiers": [], "creatives": ["75_CM.ig", "75_cm.ig"]}, f)
+                gestion = functools.partial(http.server.SimpleHTTPRequestHandler, directory=site)
+                gestion.log_message = lambda *a: None
+                serveur = http.server.ThreadingHTTPServer(("127.0.0.1", 0), gestion)
+                threading.Thread(target=serveur.serve_forever, daemon=True).start()
+                avant = (moteur.TEMP_TEXTURES, moteur.ryzom_lance, os.remove)
+                moteur.TEMP_TEXTURES, moteur.ryzom_lance = temp, lambda: False
+                if windows:
+                    # Windows : effacer un nom efface le fichier, donc tous ses noms.
+                    vrai_remove = os.remove
+
+                    def remove_windows(chemin):
+                        dossier, nom = os.path.split(chemin)
+                        for autre in os.listdir(dossier):
+                            if autre.lower() == nom.lower():
+                                vrai_remove(os.path.join(dossier, autre))
+                    os.remove = remove_windows
+                try:
+                    moteur.installer_textures({"id": "textures", "textures": f"http://127.0.0.1:{serveur.server_port}/"},
+                                              profil, "creatif", None, lambda m: None)
+                finally:
+                    moteur.TEMP_TEXTURES, moteur.ryzom_lance, os.remove = avant
+                    serveur.shutdown()
+                self.assertEqual(lire_octets(os.path.join(user, "75_CM.ig")), b"zone-fusionnee", windows)
+                if not windows:
+                    self.assertFalse(os.path.isfile(os.path.join(user, "75_cm.ig")))
 
     def test_textures_hd(self):
         # Un faux site (paquets .tar.xz et textures.json) servi en local, avec
@@ -734,7 +807,7 @@ class TestMoteur(unittest.TestCase):
             xiom, atys = os.path.join(tmp, "xiom"), os.path.join(tmp, "atys")
             os.makedirs(xiom)
             os.makedirs(atys)
-            faux = os.path.join(atys, "modloader-1.5.0.zip")
+            faux = os.path.join(atys, moteur.ARCHIVE_MODLOADER)
             with zipfile.ZipFile(faux, "w") as z:
                 z.writestr("modloader.lua", b"ModLoader = {}\n" + moteur.LIGNE_BARRE)
                 z.writestr("commands2.xml", "<interface_config/>")
@@ -805,14 +878,14 @@ class TestMoteur(unittest.TestCase):
                                  ["mods/actionbars/actionbars.lua", "mods/actionbars/actionbars_mod.lua"])
                 # modloader.lua du profil est vide (sans ModLoader.VERSION) : remplace.
                 self.assertIn("modloader.lua", fichiers)
-                # Un 1.0.0 est remplace par la 1.5.0 ; une 1.5.0 complete reste.
+                # Un 1.0.0 est remplace par la 1.12.0 ; une 1.12.0 complete reste.
                 modloader_installe(user, "1.0.0")
                 self.assertIn("modloader.lua", moteur.fabriquer(self.paquet, ["actions"], None, profil))
-                # Une 1.5.0 d'avant, encore avec sa barre : refaite sans, et
+                # Une 1.12.0 d'avant, encore avec sa barre : refaite sans, et
                 # la barre et la boutique sont retirees.
                 modloader_installe(user)
                 with open(os.path.join(user, "modloader.lua"), "wb") as f:
-                    f.write(b'ModLoader.VERSION = "1.5.0"\n' + moteur.LIGNE_BARRE)
+                    f.write(b'ModLoader.VERSION = "1.12.0"\n' + moteur.LIGNE_BARRE)
                 for n in moteur.BARRE_MODLOADER:
                     open(os.path.join(user, n), "w").close()
                 refait = moteur.fabriquer(self.paquet, ["actions"], None, profil)
@@ -831,7 +904,7 @@ class TestMoteur(unittest.TestCase):
                 self.assertNotIn("mods/sheetdb/sheetdb.lua", fichiers)
                 # Resistances : inconnu du Mod Loader 1.3.0, il entre dans sa
                 # liste (sinon il n'est jamais charge) ; decoche, il en sort.
-                with zipfile.ZipFile(os.path.join(xiom, "resists-0.2.0.zip"), "w") as z:
+                with zipfile.ZipFile(os.path.join(xiom, moteur.MODS_ATYS["resists"][1]), "w") as z:
                     z.writestr("mods/resists/resists_mod.lua", "ModLoader.register{}")
                 fichiers = moteur.fabriquer(self.paquet, ["resists", "mappins"], None, profil)
                 self.assertIn('"resists"', fichiers["mods/modloader_list.lua"])
@@ -896,6 +969,8 @@ class TestMoteur(unittest.TestCase):
         for tete in moteur.AMI_MP_TETES:
             attendu = attendu.replace(tete + moteur.AMI_MP_MENU[0], tete + moteur.AMI_MP_MENU[1])
         attendu = attendu.replace(moteur.AMI_MP_XML, moteur.AMI_MP_XML_NEUF)
+        attendu = attendu.replace(*moteur.AMI_MP_OUVERTURE)
+        attendu = attendu.replace(*moteur.CHAT_EQUIPE)
         # La page Fenetres des reglages a sa hauteur, Quitter l'equipe au clic droit.
         attendu = attendu.replace(*moteur.PAGE_FENETRES).replace(*moteur.QUITTER_EQUIPE)
         # PadAuras et l'alerte vie basse (PadUI-Public, 06/11) : leurs morceaux d'interaction.xml.
@@ -1075,6 +1150,43 @@ class TestMoteur(unittest.TestCase):
             r = moteur.retraits(self.paquet, tmp, ["environs", "barre"])
             self.assertIn("padui_fleche_07.tga", r)
 
+    def test_allegement_pose(self):
+        # 18/11 : la derniere retouche (allegement) trouve ses ancres dans ce que
+        # fabrique l'installateur : minuteur, langue, inventaire, Environs.
+        fichiers = moteur.fabriquer(self.paquet, ["environs"])
+        for nom in moteur.ALLEGEMENT:
+            self.assertIn(moteur.ALLEGEMENT_MARQUE, fichiers[nom], nom)
+
+    def test_maphook_carte_fermee(self):
+        # 18/11 : MapHook.redraw ne redessine plus une carte fermee (Map Pins et
+        # Prospector ont la meme copie) ; un texte inattendu n'est pas touche.
+        for module, nom in moteur.MAPHOOK_FICHIERS.items():
+            texte = ("MapHook = {}\n" + moteur.MAPHOOK_REDRAW + "\t\tpcall(game.onLoadMap, game, game.currentMap)\n\tend\nend\n")
+            r = moteur.carte_fermee_sans_redessin({nom: texte.encode()}, module)
+            self.assertIn("carte fermee, rien a redessiner", r[nom].decode())
+            self.assertEqual(r[nom].decode().count("function MapHook.redraw()"), 1)
+            self.assertEqual(moteur.carte_fermee_sans_redessin({nom: b"autre chose"}, module), {})
+
+    def test_cartes_png_retirees(self):
+        # 18/11 : les PNG d'Elke d'avant les DDS s'en vont, case cochee ou
+        # non ; seulement si c'est nous qui les avons mises (licence d'Elke).
+        with tempfile.TemporaryDirectory() as tmp:
+            user = moteur.dossier_user(tmp)
+            os.makedirs(user)
+            with open(os.path.join(user, "tryker_map.png"), "w") as f:
+                f.write("ancienne carte")
+            self.assertNotIn("tryker_map.png", moteur.retraits(self.paquet, tmp, ["cartes"]))
+            with open(os.path.join(user, "elke_cartes_LICENSE.txt"), "w") as f:
+                f.write("licence")
+            for modules in (["cartes"], []):
+                r = moteur.retraits(self.paquet, tmp, modules)
+                self.assertIn("tryker_map.png", r)
+                self.assertIsNone(r["tryker_map.png"])
+            with open(os.path.join(user, "tryker_map.dds"), "w") as f:
+                f.write("carte DDS")
+            self.assertNotIn("tryker_map.dds", moteur.retraits(self.paquet, tmp, ["cartes"]))
+            self.assertIn("tryker_map.dds", moteur.retraits(self.paquet, tmp, []))
+
     def test_modules_nouveaux_depuis_la_derniere_installation(self):
         with tempfile.TemporaryDirectory() as tmp:
             user = moteur.dossier_user(tmp)
@@ -1099,8 +1211,10 @@ class TestMoteur(unittest.TestCase):
             with open(os.path.join(user, moteur.FICHE), "w") as f:
                 f.write(moteur.fiche(["environs"], [], True, 202610271748))
             # 11/11 : barre et menu_lune (mods dans la barre d'objets) marques aussi
+            # 27/11 : xpbar et mapview mis a jour (0.2.2, 0.3.0)
             self.assertEqual(moteur.mis_a_jour(self.paquet, tmp),
-                             {"compass", "mappins", "beacon", "resists", "environs", "barre", "menu_lune"})
+                             {"compass", "mappins", "beacon", "resists", "environs", "barre", "menu_lune",
+                              "xpbar", "mapview"})
             # Une fiche plus ancienne : un module nouveau n'est pas aussi "màj"
             with open(os.path.join(user, moteur.FICHE), "w") as f:
                 f.write(moteur.fiche(["environs"], [], True, 202610251000))
@@ -1162,6 +1276,13 @@ class TestMoteur(unittest.TestCase):
         self.assertEqual(xml.count("PadUIMP:menu('#id')"), 2)
         self.assertEqual(xml.count('id="padui_mp_menu"'), 1)
         self.assertIn("function PadUIMP:ami()", fichiers["padui_settings.lua"])
+        # Invitation equipe : menu du message prive et menu d'un message du chat (23/11).
+        self.assertEqual(xml.count('params="PadUIMP:inviter()"'), 1)
+        self.assertEqual(xml.count('params="PadUIChatInviter()"'), 1)
+        self.assertIn("function PadUIChatInviter()", fichiers["padui_settings.lua"])
+        self.assertEqual(xml.count("on_open_params=\"if PadUIMP then PadUIMP:connu('#id') end\""), 1)
+        # Plantage du 23/11 : jamais de parcours des enfants de ui:interface.
+        self.assertNotIn("getGroup(", moteur.INVITER_LUA)
 
     def test_equipe_une_ligne(self):
         # Equipe compacte : jauges l'une sous l'autre, bouton message prive.
@@ -1416,11 +1537,13 @@ class TestMoteur(unittest.TestCase):
         fichiers = moteur.fabriquer(self.paquet, ids, ["rouge", "moyen"], PROFIL, "xiom",
                                     fenetres=[c["id"] for c in composants.COMPOSANTS])
         lua = fichiers["padui_mobs.lua"]
-        self.assertIn(moteur.GROUPEE_NEUVE, lua)
+        # 18/11 : tels que les laisse ensuite l'allegement (derniere retouche).
+        allege = lambda s: moteur.allegement_texte("padui_mobs.lua", s)
+        self.assertIn(allege(moteur.GROUPEE_NEUVE), lua)
         self.assertNotIn("PATROUILLE —", lua)
         self.assertNotIn("dmax-dmin<=20", lua)
         for _a, neuf, _n in moteur.PATROUILLE_ENVIRONS:
-            self.assertIn(neuf, lua)
+            self.assertIn(allege(neuf), lua)
         # 12/11 : un groupe jamais vu au complet (meute ordinaire) n'est ni
         # affiche ni cible ; plus de retour de rows tels quels sans patrouille.
         self.assertNotIn("if #lignes==0 then return rows end", lua)
@@ -1472,9 +1595,9 @@ class TestMoteur(unittest.TestCase):
         self.assertGreater(vus, 10)
 
     def test_balises_hauteur(self):
-        # Sur la vraie archive de Balises (0.1.5) : les trois retouches
+        # Sur la vraie archive de Balises (MODS_ATYS) : les trois retouches
         # s'enchainent, et la hauteur remplace Empilage et Ecart.
-        archive = os.path.expanduser("~/jeu/ryzom/xiom-dev/site-domaine/padui/mods-atys/beacon-0.1.5.zip")
+        archive = os.path.expanduser("~/jeu/ryzom/xiom-dev/site-domaine/padui/mods-atys/" + moteur.MODS_ATYS["beacon"][1])
         if not os.path.isfile(archive):
             self.skipTest("archive de Balises absente")
         with zipfile.ZipFile(archive) as z:
@@ -1624,6 +1747,13 @@ class TestMoteur(unittest.TestCase):
             self.assertFalse(moteur.mod_atys_a_jour(tmp, "mappins"))
             with open(os.path.join(dossier, "mappins.lua"), "w") as f:
                 f.write(avant + moteur.FILTRE_MOBS_CHOIX)
+            # 18/11 : et le MapHook qui ne redessine pas une carte fermee.
+            maphook = os.path.join(moteur.dossier_user(tmp), moteur.MAPHOOK_FICHIERS["mappins"])
+            with open(maphook, "w") as f:
+                f.write(moteur.MAPHOOK_REDRAW)
+            self.assertFalse(moteur.mod_atys_a_jour(tmp, "mappins"))
+            with open(maphook, "w") as f:
+                f.write(moteur.MAPHOOK_REDRAW_NEUF)
             self.assertTrue(moteur.mod_atys_a_jour(tmp, "mappins"))
 
 if __name__ == "__main__":

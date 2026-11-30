@@ -51,13 +51,18 @@ URL_DONNEES = "https://xiom.be/padui/donnees.php"
 # fermerait ; Atys Workshop reste le secours si xiom.be ne repond pas.
 # Chaque source : (adresse de base, renommages propres a cette source).
 SOURCES_MODS = [("https://xiom.be/padui/mods.php?f=", {}),
-                ("https://atysworkshop.mepham.uk/downloads/", {"modloader-1.5.0.zip": "modloader.zip"})]
+                ("https://atysworkshop.mepham.uk/downloads/", {"modloader-1.12.0.zip": "modloader.zip"})]
 # 26/10 : passage au 1.5.0, verifie avant : meme ligne de barre (LIGNE_BARRE),
 # meme liste ModLoader.known, memes fonctions pour nos mods ; son API passe a
 # 2 mais il accepte toujours les mods en API 1 (tous ceux d'Atys Workshop).
-ARCHIVE_MODLOADER = "modloader-1.5.0.zip"
+# 27/11 : passage au 1.12.0 (le Marche 0.2.1 l'exige), verifie avant : meme
+# LIGNE_BARRE, meme ModLoader.known, mods en API 1 toujours acceptes ; son
+# commands2.xml a 256 places de fenetres au lieu de 128. Toujours sans sa
+# barre ni son magasin (BARRE_MODLOADER) : les cles d'API se saisissent dans
+# le magasin, donc le partage "Chez les marchands" du Marche reste coupe.
+ARCHIVE_MODLOADER = "modloader-1.12.0.zip"
 # Un Mod Loader plus ancien que celui-ci est remplace.
-VERSION_MODLOADER = (1, 5, 0)
+VERSION_MODLOADER = (1, 12, 0)
 # Seuls ces fichiers du zip sont installes : le chargeur et ses commandes.
 FICHIERS_MODLOADER = ("modloader.lua", "commands2.xml")
 # Les fenetres propres du Mod Loader depuis la 1.3.0 (ModLoader.OWN_FILES) :
@@ -66,7 +71,7 @@ FICHIERS_MODLOADER = ("modloader.lua", "commands2.xml")
 # retirees si elles sont la ; le Menu de la Lune lance les mods.
 BARRE_MODLOADER = ("modloader_strings.lua", "modloader_menu.lua", "modloader_store.lua")
 # Sans elles, le Mod Loader le dit dans le tchat a chaque connexion : cette
-# ligne de modloader.lua est remplacee a l'installation (archive 1.5.0 figee
+# ligne de modloader.lua est remplacee a l'installation (archive 1.12.0 figee
 # sur xiom.be). La marque dit qu'un modloader.lua l'a deja.
 LIGNE_BARRE = b'\t\tself:say(L("own_missing", table.concat(self:candidateRoots(), ", ")))\n'
 MARQUE_BARRE = b"\t\t-- PadUI de la Lune : pas de barre ni de boutique, voulu (Menu de la Lune).\n"
@@ -76,18 +81,24 @@ MARQUE_BARRE = b"\t\t-- PadUI de la Lune : pas de barre ni de boutique, voulu (M
 # lune_craft (MODS_LUNE), qui le remplace.
 MODS_ATYS = {"actions": ("actionbars", "actionbars-0.1.2.zip"),
              "mappins": ("mappins", "mappins-0.15.0.zip"),
-             "mapview": ("mapview", "mapview-0.2.0.zip"),
+             "mapview": ("mapview", "mapview-0.3.0.zip"),
              "winmemory": ("winmemory", "winmemory-0.1.1.zip"),
-             "xpbar": ("xpbar", "xpbar-0.2.0.zip"),
+             "xpbar": ("xpbar", "xpbar-0.2.2.zip"),
              # Depuis le Mod Loader 1.3.0, Atys Workshop sert ses mods fichier par
              # fichier (downloads/files/<mod>/<version>/) : ces archives-ci sont
              # faites de ces fichiers, et seulement sur xiom.be.
-             "compass": ("compass", "compass-0.1.4.zip"),
-             "resists": ("resists", "resists-0.2.0.zip"),
+             "compass": ("compass", "compass-0.1.5.zip"),
+             "resists": ("resists", "resists-0.2.1.zip"),
              "tracker": ("tracker", "tracker-0.16.0.zip"),
-             "beacon": ("beacon", "beacon-0.1.5.zip"),
+             "beacon": ("beacon", "beacon-0.1.8.zip"),
              "apartment": ("apartment", "apartment-0.1.0.zip"),
-             "market": ("market", "market-0.1.0.zip"),
+             # 27/11 : Balises 0.1.8, Bandeau radar 0.1.5, Resistances 0.2.1, XP Bar
+             # 0.2.2, Map View 0.3.0 : nos retouches s'y posent comme avant.
+             # Marche 0.2.1 (27/11) : exige le Mod Loader 1.12.0 (ARCHIVE_MODLOADER).
+             "market": ("market", "market-0.2.1.zip"),
+             # Zig Rappel (Zig Recall de Chris, 27/11) : renomme a l'installation
+             # (RENOMMAGES_ATYS).
+             "zigrecall": ("zigrecall", "zigrecall-0.6.0.zip"),
              # Les gisements de forage ont quitte Map Pins (0.15.0) pour Prospector
              # (Harvest Tracker 0.19 les a aussi, mais exige le Mod Loader 1.7.0).
              "prospector": ("prospector", "prospector-0.1.1.zip")}
@@ -561,9 +572,22 @@ def installer_textures(module, profil, jeu, progression=None, journal=print):
     creatives = {n for p in paquets_cr if p["nom"] in paquets for n in p["noms"]}
     retirees = 0
     anciennes = set((fiche or {}).get("fichiers", [])) | set((fiche or {}).get("creatives", []))
+    # 18/11 : un ancien nom qui ne differe d'un nom garde que par la casse
+    # (75_cm.ig, garde : 75_CM.ig) est, sous Windows, le meme fichier : ne pas
+    # l'effacer (os.path.samefile) ; sous Linux, deux fichiers, l'ancien part.
+    gardes = {}
+    for k in hd_noms | creatives:
+        gardes.setdefault(k.lower(), []).append(k)
+
+    def meme_fichier(dossier, n):
+        for k in gardes.get(n.lower(), []):
+            if k != n and os.path.isfile(os.path.join(dossier, k)) \
+                    and os.path.samefile(os.path.join(dossier, n), os.path.join(dossier, k)):
+                return True
+        return False
     for n in anciennes - hd_noms - creatives:
         for dossier in (user, cote_hd, cote_cr, cote_ev):
-            if "/" not in n and os.path.isfile(os.path.join(dossier, n)):
+            if "/" not in n and os.path.isfile(os.path.join(dossier, n)) and not meme_fichier(dossier, n):
                 os.remove(os.path.join(dossier, n))
                 retirees += 1
     # Une creative dont la HD n'est plus envoyee (ramenee a la texture du
@@ -1043,6 +1067,7 @@ def fabriquer(paquet, modules, curseur=None, profil=None, perso=None, progressio
     patrouille_environs(fichiers)
     masque_environs(fichiers)
     environs_evenement(fichiers)
+    environs_bouton_joueur(fichiers)
     aide_chat_cachee(fichiers)
     barre_objets_glisser(fichiers)
     ami_message_prive(fichiers)
@@ -1060,6 +1085,7 @@ def fabriquer(paquet, modules, curseur=None, profil=None, perso=None, progressio
     carte_drapeaux_padui(fichiers)
     carte_rois(fichiers)
     releve_rois(fichiers)
+    allegement(fichiers)
     # La version de l'installateur dans les reglages du jeu : on n'y lisait que
     # "PadUI 0.8.10", la version d'origine, et l'on se croyait pas a jour.
     if isinstance(fichiers.get("padui_core.lua"), str) and paquet.get("version"):
@@ -1263,7 +1289,7 @@ MOD_FORAGE = "lune_forage"
 # rangees dans son propre dossier ; le dossier mods/craft est retire.
 MOD_CRAFT = "lune_craft"
 MODS_LUNE = {"forage": MOD_FORAGE, "deplacer": "lune_deplacer", "menu_lune": "lune_menu",
-             "craft": MOD_CRAFT}
+             "craft": MOD_CRAFT, "usure": "lune_usure"}
 # Nos mods qui suivent la case d'un mod d'Atys Workshop (une seule case pour
 # les deux) : Partage de balise avec Balises.
 MODS_LUNE_JOINTS = {"beacon": "lune_balise"}
@@ -1362,7 +1388,8 @@ def telecharger_modloader():
     if b"ModLoader" not in fichiers["modloader.lua"]:
         raise Erreur("Le Mod Loader téléchargé est illisible.")
     if fichiers["modloader.lua"].count(LIGNE_BARRE) != 1:
-        raise Erreur("Le Mod Loader téléchargé n'est pas la version attendue (1.5.0).")
+        raise Erreur("Le Mod Loader téléchargé n'est pas la version attendue ("
+                     + ".".join(map(str, VERSION_MODLOADER)) + ").")
     fichiers["modloader.lua"] = fichiers["modloader.lua"].replace(LIGNE_BARRE, MARQUE_BARRE)
     return fichiers
 
@@ -1811,6 +1838,192 @@ ENVIRONS_EVENEMENT = [
 ]
 
 
+# Allegement du 18/11 (/perf de lune_dev) : la derniere retouche de fabriquer,
+# sur le texte final ; par fichier, tout ou rien (une ancre absente : ce
+# fichier reste tel quel).
+ALLEGEMENT_MARQUE = "-- Ajout (18/11) : allege"
+ALLEGEMENT = {
+    # Le minuteur d'action reecrivait ses deux etiquettes a chaque image, meme
+    # sans action en cours (3,7 ms par seconde) : seulement ce qui change,
+    # toutes les secondes tout de meme au cas ou le jeu les aurait remises.
+    "action_timer.lua": [(
+        '    local running = getDbProp("SERVER:USER:ACT_TEND") ~= 0 and ending > start\n'
+        '    local seconds = math.max(0, (ending - tick) / 1000)\n',
+        '    local running = getDbProp("SERVER:USER:ACT_TEND") ~= 0 and ending > start\n'
+        '    -- Ajout (18/11) : allege : seulement ce qui change (avant, chaque image\n'
+        '    -- reecrivait les deux etiquettes, meme sans action) ; toutes les secondes\n'
+        '    -- tout de meme, au cas ou le jeu les aurait remises.\n'
+        '    local maintenant = nltime.getLocalTime()\n'
+        '    local recent = T.derniereEcriture ~= nil and maintenant >= T.derniereEcriture\n'
+        '        and maintenant - T.derniereEcriture < 1000\n'
+        '    if not running and recent and T.derniereCle == "0" then return end\n'
+        '    local seconds = math.max(0, (ending - tick) / 1000)\n'), (
+        '    local text = running and (formatted .. " s") or ""\n'
+        '    for _, path in ipairs(paths) do\n',
+        '    local text = running and (formatted .. " s") or ""\n'
+        '    local cle = (running and "1" or "0") .. text\n'
+        '    if recent and cle == T.derniereCle then return end\n'
+        '    T.derniereCle, T.derniereEcriture = cle, maintenant\n'
+        '    for _, path in ipairs(paths) do\n')],
+    # La langue : relue a chaque appel (340 fois par seconde), la langue du
+    # client par un pcall a chaque fois. Le reglage est garde et relu tous
+    # les 200 appels (moins d'une seconde) ou des que cycleLanguage le change ;
+    # la langue du client, qui ne change pas en cours de partie, une fois.
+    "padui_core.lua": [(
+        'function P:language()\n'
+        ' local mode = tonumber(getDbProp("UI:SAVE:PADUI:LANGUAGE")) or 0\n'
+        ' if mode == 1 then return "de" elseif mode == 2 then return "en" elseif mode == 3 then return "fr" end\n'
+        ' local ok, lang = pcall(function() return getClientCfgVar("LanguageCode") end)\n'
+        ' lang = ok and tostring(lang):lower():sub(1,2) or "en"\n'
+        ' return P.texts[lang] and lang or "en"\nend\n',
+        'function P:language()\n'
+        ' -- Ajout (18/11) : allege : le reglage garde, relu tous les 200 appels\n'
+        ' -- (avant, 340 lectures par seconde) ou des que cycleLanguage le change ;\n'
+        ' -- la langue du client, qui ne change pas en cours de partie, lue une fois.\n'
+        ' local n = (P.langueAppels or 0) - 1\n'
+        ' local mode = P.langueMode\n'
+        ' if mode == nil or n < 0 then\n'
+        '  mode = tonumber(getDbProp("UI:SAVE:PADUI:LANGUAGE")) or 0\n'
+        '  P.langueMode = mode;n = 200\n'
+        ' end\n'
+        ' P.langueAppels = n\n'
+        ' if mode == 1 then return "de" elseif mode == 2 then return "en" elseif mode == 3 then return "fr" end\n'
+        ' local lang = P.langueClient\n'
+        ' if lang == nil then\n'
+        '  local ok, lu = pcall(function() return getClientCfgVar("LanguageCode") end)\n'
+        '  if not ok then return "en" end\n'
+        '  lang = tostring(lu):lower():sub(1,2);P.langueClient = lang\n'
+        ' end\n'
+        ' return P.texts[lang] and lang or "en"\nend\n'), (
+        ' setDbProp("UI:SAVE:PADUI:LANGUAGE", (value + 1) % 4)\n',
+        ' setDbProp("UI:SAVE:PADUI:LANGUAGE", (value + 1) % 4)\n P.langueMode = nil\n')],
+    # L'inventaire compact reecrivait Esquive, Parade et le volume a chaque
+    # refresh (2 par seconde) : seulement si une valeur change, toutes les
+    # 5 s tout de meme. Les signatures repartent de zero a chaque chargement
+    # du fichier (rechargement de l'interface).
+    "inventory_compact.lua": [(
+        'T.started = false\n',
+        'T.started = false\n'
+        '-- Ajout (18/11) : allege : les signatures repartent de zero a chaque chargement.\n'
+        'T.signatureDefense, T.signatureVolume = nil, nil\n'
+        'T.sacEcoute, T.sacChange, T.volumeLu = nil, nil, nil\n'
+        '-- Le volume n\'est recalcule que si le sac ou son maximum ont change :\n'
+        '-- abonnement a la branche du sac (comme le modele du jeu, identity(x,@branche)).\n'
+        '-- Abonnement refuse : recalcul a chaque refresh, comme avant.\n'
+        'function T:ecouterSac(bag, maximumPath)\n'
+        '    if T.sacEcoute ~= nil then return end\n'
+        '    local window = getUI(ROOT)\n'
+        '    if not window or type(addOnDbChange) ~= "function" then return end\n'
+        '    local branche = string.gsub(tostring(bag), "%%set_base", getDefine("set_base") or "LOCAL:INVENTORY")\n'
+        '    T.sacEcoute = pcall(addOnDbChange, window, "@" .. branche .. ",@" .. tostring(maximumPath),\n'
+        '        "RyzomInventoryCompact.sacChange=true") and true or false\n'
+        'end\n'), (
+        '    local mode = tonumber(getDbProp("SERVER:DEFENSE:DEFENSE_MODE"))\n',
+        '    local mode = tonumber(getDbProp("SERVER:DEFENSE:DEFENSE_MODE"))\n'
+        '    -- Ajout (18/11) : allege : Esquive et Parade reecrites seulement si une\n'
+        '    -- valeur change (avant, a chaque refresh), toutes les 5 s tout de meme.\n'
+        '    local valeurs = {tostring(mode), PadUI:language(), tostring(T.defenseMoved),\n'
+        '        PadUISettings and PadUISettings.accent and PadUISettings:accent(255) or "", tostring(math.floor(now / 5000))}\n'
+        '    for _, code in ipairs({"DODGE", "PARRY"}) do\n'
+        '        local prefix = "SERVER:CHARACTER_INFO:" .. code .. ":"\n'
+        '        valeurs[#valeurs + 1] = tostring(getDbProp(prefix .. "Current")) .. "/" .. tostring(getDbProp(prefix .. "Base"))\n'
+        '            .. "/" .. tostring(getDbProp("SERVER:CHARACTER_INFO:SUCCESS_MODIFIER:" .. code))\n'
+        '    end\n'
+        '    local signature = table.concat(valeurs, "|")\n'
+        '    if signature ~= T.signatureDefense then\n'
+        '    T.signatureDefense = signature\n'), (
+        '    end\n    local fill = getUI(ROOT .. ":content:bulk_fill")\n',
+        '    end\n    end -- Ajout (18/11) : allege (Esquive et Parade)\n'
+        '    local fill = getUI(ROOT .. ":content:bulk_fill")\n'), (
+        '    if volume and label ~= nil then volume.hardtext = tostring(label) end\n',
+        '    -- Ajout (18/11) : allege : le volume reecrit seulement s\'il change.\n'
+        '    local signatureVolume = tostring(label) .. "|" .. tostring(math.floor(now / 5000))\n'
+        '    local volumeChange = signatureVolume ~= T.signatureVolume\n'
+        '    T.signatureVolume = signatureVolume\n'
+        '    if volume and label ~= nil and volumeChange then volume.hardtext = tostring(label) end\n'), (
+        '    fill.w = math.floor(184 * ratio + 0.5)\n'
+        '    fill.color = ratio >= 0.95 and "145 38 25 255"\n'
+        '        or (ratio >= 0.80 and "115 75 20 255" or "55 95 25 255")\nend\n',
+        '    local largeur = math.floor(184 * ratio + 0.5)\n'
+        '    if volumeChange or fill.w ~= largeur then\n'
+        '    fill.w = largeur\n'
+        '    fill.color = ratio >= 0.95 and "145 38 25 255"\n'
+        '        or (ratio >= 0.80 and "115 75 20 255" or "55 95 25 255")\n'
+        '    end\nend\n'), (
+        '    local volume = getUI(ROOT .. ":content:volume")\n'
+        '    local label = runExpr("getBulkStr(\'" .. bag .. "\', @" .. maximumPath .. ")")\n',
+        '    -- Ajout (18/11) : allege : le volume (runExpr, calcul du jeu sur tout le\n'
+        '    -- sac) seulement si le sac a change, toutes les 5 s tout de meme.\n'
+        '    T:ecouterSac(bag, maximumPath)\n'
+        '    if T.sacEcoute == true and not T.sacChange and T.volumeLu ~= nil and now >= T.volumeLu\n'
+        '        and now - T.volumeLu < 5000 then return end\n'
+        '    T.sacChange, T.volumeLu = false, now\n'
+        '    local volume = getUI(ROOT .. ":content:volume")\n'
+        '    local label = runExpr("getBulkStr(\'" .. bag .. "\', @" .. maximumPath .. ")")\n')],
+    # Environs : les plaques de nom lues une fois par balayage (retenirPatrouille
+    # les relisait toutes), les chemins des 254 places faits une fois, une
+    # place sans nom sautee (jamais retenue : referenceListe('') rend nil).
+    "padui_mobs.lua": [(
+        "function M:scan()\n M:brancherOssements()\n",
+        "-- Ajout (18/11) : allege : les chemins des 254 places, faits une fois.\n"
+        "local CHEMINS_E,PLAQUES_E={},{}\n"
+        "for slot=1,254 do\n"
+        " CHEMINS_E[slot]='SERVER:Entities:E'..slot..':'\n"
+        " PLAQUES_E[slot]='ui:interface:in_scene_entity_info_'..slot..':right:info0'\n"
+        "end\n"
+        "function M:scan()\n M:brancherOssements()\n"), (
+        " for slot=1,254 do\n"
+        "  local base='SERVER:Entities:E'..slot..':'\n"
+        "  local nameId=db(base..'P6')\n",
+        " -- Ajout (18/11) : allege : les plaques deja lues par retenirPatrouille.\n"
+        " local plaques=M.plaquesLues;M.plaquesLues=nil\n"
+        " for slot=1,254 do\n"
+        "  local base=CHEMINS_E[slot]\n"), (
+        "  local plate=getUI('ui:interface:in_scene_entity_info_'..slot..':right:info0')\n"
+        "  local plateName=",
+        "  local plate\n"
+        "  if plaques then plate=plaques[slot] or nil else plate=getUI(PLAQUES_E[slot]) end\n"
+        "  local plateName="), (
+        "  if M.estOssements(name) and M.osLoin(base) then name='' end\n",
+        "  if M.estOssements(name) and M.osLoin(base) then name='' end\n"
+        "  if name~='' then -- Ajout (18/11) : allege : une place sans nom n'est jamais retenue\n"
+        "  local nameId=db(base..'P6')\n"), (
+        "\n   end\n  end\n end\n local rows={}\n",
+        "\n   end\n  end\n  end -- Ajout (18/11) : allege\n end\n local rows={}\n"), (
+        "function M:retenirPatrouille(selected,targetName)\n local presents,grands,gardes,groupe={},{},{},{}\n",
+        "function M:retenirPatrouille(selected,targetName)\n local presents,grands,gardes,groupe={},{},{},{}\n"
+        " local plaques={} -- Ajout (18/11) : allege : gardees pour M:scan\n"), (
+        "  local plate=getUI('ui:interface:in_scene_entity_info_'..slot..':right:info0')\n"
+        "  local name=plate and clean(plate.hardtext) or ''\n",
+        "  local plate=getUI(PLAQUES_E[slot])\n"
+        "  plaques[slot]=plate or false\n"
+        "  local name=plate and clean(plate.hardtext) or ''\n"), (
+        " M.patrouilleSlots=gardes;M.patrouilleGroupe=groupe\nend\n",
+        " M.plaquesLues=plaques\n M.patrouilleSlots=gardes;M.patrouilleGroupe=groupe\nend\n")],
+}
+
+
+def allegement_texte(nom, texte):
+    """Les retouches ALLEGEMENT de nom sur un morceau de texte, la ou elles
+    tombent (pour comparer avec ce qu'une autre retouche a pose)."""
+    for a, b in ALLEGEMENT.get(nom, []):
+        texte = texte.replace(a, b)
+    return texte
+
+
+def allegement(fichiers):
+    """Les retouches ALLEGEMENT, fichier par fichier, tout ou rien."""
+    for nom, paires in ALLEGEMENT.items():
+        texte = fichiers.get(nom)
+        if not isinstance(texte, str) or ALLEGEMENT_MARQUE in texte:
+            continue
+        if not all(texte.count(a) == 1 for a, _b in paires):
+            continue
+        for a, b in paires:
+            texte = texte.replace(a, b)
+        fichiers[nom] = texte
+
+
 def environs_evenement(fichiers):
     """padui_mobs.lua : les boss d'event dans Environs ; tout ou rien, rien
     si une ligne manque (Environs absent)."""
@@ -1822,6 +2035,67 @@ def environs_evenement(fichiers):
     for a, b in ENVIRONS_EVENEMENT:
         texte = texte.replace(a, b)
     fichiers["padui_mobs.lua"] = texte
+
+
+# Environs, bouton J (22/11/2026, Ludo) : a cote de G et E, le roi part en
+# message prive a un joueur, choisi dans la fenetre "Destinataire" (celle du
+# jeu pour partager un lien en message prive, chat_link_tell de widgets.xml,
+# reprise ici : celle du jeu n'envoie que le lien). Le Lua est dans le module
+# Environs (PadUIMobs:annonceJoueur, envoyerJoueur). Pour faire la place sans
+# decaler le nom (60 px), G, E et J prennent la largeur du bouton - (13 px au
+# lieu de 19). Tout ou rien : rien si une ligne manque (Environs absent).
+ENVIRONS_LIGNES_J = 30
+ENVIRONS_FENETRE_J = (
+    '<group type="modal" id="padui_joueur" active="false" exit_click_out="true" posref="MM MM" w="260" '
+    'child_resize_h="true" child_resize_hmargin="14" options="skin_modal" escapable="true" '
+    'on_active="set_keyboard_focus" on_active_params="target=ui:interface:padui_joueur:receiver:eb|select_all=false">'
+    '<view type="text" id="text" posref="TL TL" x="8" y="-8" color="255 255 255 255" global_color="false" '
+    'fontsize="12" shadow="true" hardtext="uiTellCmdDest" />'
+    '<instance template="edit_box_widget" id="receiver" posref="TL TL" x="6" y="-24" child_resize_h="true" w="248" '
+    'onenter="lua" params="PadUIMobs:envoyerJoueur()" onchange="" max_num_chars="255" entry_type="playername" '
+    'max_historic="0" enter_loose_focus="false" enter_recover_focus="false" />'
+    '<instance template="button_ok_cancel" posparent="receiver" posref="BR TR" onclick_ok="lua" '
+    'onclick_ok_param="PadUIMobs:envoyerJoueur()" onclick_cancel="leave_modal" />'
+    '</group>\n')
+
+
+def environs_bouton_joueur(fichiers):
+    """interaction.xml : le bouton J sur chaque ligne d'Environs et la fenetre
+    Destinataire."""
+    t = fichiers.get("interaction.xml")
+    if not isinstance(t, str) or 'id="padui_joueur"' in t or "function M:annonceJoueur(index)" not in (
+            fichiers.get("padui_mobs.lua") or ""):
+        return
+    n = ENVIRONS_LIGNES_J
+    motifs = []
+    for b, x, neuf_x in (("gu", 2, 1), ("eq", 23, 15)):
+        motifs += [(rf'(<view type="bitmap" id="{b}_back" posref="TL TL") x="{x}" (y="-2") w="19"',
+                    rf'\1 x="{neuf_x}" \2 w="13"'),
+                   (rf'(<ctrl type="button" id="{b}" posref="TL TL") x="{x}" (y="-2") w="19"',
+                    rf'\1 x="{neuf_x}" \2 w="13"'),
+                   (rf'(<view type="text" id="{b}_text" posref="TL TL") x="{x + 6}"', rf'\1 x="{neuf_x + 3}"')]
+    motifs += [(r'(<view type="bitmap" id="mq_back" posref="TL TL") x="44"', r'\1 x="43"'),
+               (r'(<ctrl type="button" id="mq" posref="TL TL") x="44"', r'\1 x="43"'),
+               (r'(<view type="text" id="mq_text" posref="TL TL") x="48"', r'\1 x="47"')]
+    if any(len(re.findall(m, t)) != n for m, _r in motifs) or t.count("</interface_config>") != 1 \
+            or any(t.count(f'params_l="PadUIMobs:announce({i},2)" />') != 1 for i in range(n)):
+        return
+    for m, r in motifs:
+        t = re.sub(m, r, t)
+    for i in range(n):
+        fin = f'params_l="PadUIMobs:announce({i},2)" />'
+        k = t.index(fin) + len(fin)
+        police = re.findall(r'id="eq_text" posref="TL TL" x="\d+" y="-3" fontsize="(\d+)"', t[:k])[-1]
+        t = t[:k] + (
+            f'<view type="bitmap" id="jo_back" posref="TL TL" x="29" y="-2" w="13" h="15" texture="blank.tga" '
+            f'scale="true" color="35 45 53 230" global_color="false" />'
+            f'<view type="text" id="jo_text" posref="TL TL" x="33" y="-3" fontsize="{police}" hardtext="J" '
+            f'color="255 210 120 255" shadow="true" global_color="false" />'
+            f'<ctrl type="button" id="jo" posref="TL TL" x="29" y="-2" w="13" h="15" button_type="push_button" '
+            f'scale="true" tx_normal="blank.tga" tx_pushed="blank.tga" tx_over="blank.tga" color="0 0 0 0" '
+            f'col_pushed="0 0 0 0" col_over="110 235 225 70" tooltip="Envoyer à un joueur" tooltip_parent="win" '
+            f'onclick_l="lua" params_l="PadUIMobs:annonceJoueur({i})" />') + t[k:]
+    fichiers["interaction.xml"] = t.replace("</interface_config>", ENVIRONS_FENETRE_J + "</interface_config>")
 
 
 # Environs, patrouille de Kirosta (29/10, Ludo) : quand les 4 sont en vue et
@@ -1985,6 +2259,23 @@ GROUPEE_NEUVE = (
     "-- plus aucun de ses membres n'est en vue) ; ses restants gardent alors leurs\n"
     "-- lignes (un membre tue). Les Kirostas d'un groupe jamais vu au complet ne\n"
     "-- sont ni affiches ni cibles par le ciblage auto (M.patrouilleAffichee).\n"
+    "-- Correctif (18/11, Ludo : « la patrouille m'a trouve et elle n'est pas\n"
+    "-- detectee ») : le tueur et l'epouvantable de la patrouille l'attaquaient\n"
+    "-- sans leur Grand a 30 m (journal 08:17, coups de 1324 et 1214). Un\n"
+    "-- Kirosta a moins de KIROSTA_PROCHE m du joueur est toujours affiche :\n"
+    "-- patrouille ou meute ordinaire, il est sur lui. La cible d'une entite\n"
+    "-- (P7) ne le dit pas : 0 aussi pour les creatures sans cible (/entites\n"
+    "-- du 18/11 08:37).\n"
+    "M.KIROSTA_PROCHE=40\n"
+    "function M:kirostaProche(slot)\n"
+    " local ok,px,py=pcall(getPlayerPos)\n"
+    " if not ok or type(px)~='number' or type(py)~='number' then return false end\n"
+    " local base='SERVER:Entities:E'..slot..':'\n"
+    " local x=(tonumber(getDbProp(base..'P0')) or 0)/1000\n"
+    " local y=(tonumber(getDbProp(base..'P1')) or 0)/1000\n"
+    " if x==0 and y==0 then return false end\n"
+    " return (x-px)*(x-px)+(y-py)*(y-py)<=M.KIROSTA_PROCHE*M.KIROSTA_PROCHE\n"
+    "end\n"
     "function M:patrouilles(rows)\n"
     " local groupes,ordre={},{}\n"
     " for _,e in ipairs(rows) do\n"
@@ -2046,7 +2337,7 @@ GROUPEE_NEUVE = (
     "   local reste={}\n"
     "   for _,s in ipairs(e.slots or {}) do\n"
     "    local g=(M.patrouilleGroupe or {})[s] or 0\n"
-    "    if not pris[s] and M.patrouillesVues[g] then reste[#reste+1]=s end\n"
+    "    if not pris[s] and (M.patrouillesVues[g] or M:kirostaProche(s)) then reste[#reste+1]=s end\n"
     "   end\n"
     "   if #reste>0 then\n"
     "    local c={}\n"
@@ -2186,7 +2477,7 @@ PATROUILLE_ENVIRONS = [
      " for slot=1,254 do\n  local base='SERVER:Entities:E'..slot..':'\n  local nameId=db(base..'P6')\n", 1),
     ("  if name~='' and name:sub(1,1)~='#' and not name:find('_',1,true) and M:allowsReference(reference) then\n",
      "  if name~='' and name:sub(1,1)~='#' and not name:find('_',1,true) and M:allowsReference(reference)\n"
-     "   and (not rangPatrouille(name) or (M.patrouilleSlots or {})[slot]) then\n", 1),
+     "   and (not rangPatrouille(name) or (M.patrouilleSlots or {})[slot] or M:kirostaProche(slot)) then\n", 1),
     # La ligne PATROUILLE a la place des 4 (M.vue : ce qui est affiche).
     (" local pages=math.max(1,math.ceil(#rows/SIZE))\n",
      " -- Ajout : une ligne par patrouille au complet, a la place de ses 4.\n"
@@ -2328,7 +2619,68 @@ AMI_MP_XML = ('  <group type="menu" id="base_chat_box_menu" extends="base_menu_w
 AMI_MP_XML_NEUF = AMI_MP_XML + (
     '  <group type="menu" id="padui_mp_menu" extends="base_chat_box_menu">\n'
     '    <action id="padui_ami" name="uiAddTellerToFriends" handler="lua" params="PadUIMP:ami()" />\n'
+    '    <action id="padui_equipe" name="uimGcmInvit" handler="lua" params="PadUIMP:inviter()" />\n'
     '  </group>\n')
+# Invitation d'equipe (23/11, Ludo). /invite <nom>, comme game:teamInvite du
+# jeu (bouton de la liste d'amis). Dans un message prive : le titre de sa
+# fenetre est le nom. Au clic droit d'un message du chat : le jeu ne donne
+# pas le nom de l'auteur au Lua (getSelectedPlayerName, chat_text_manager.cpp,
+# n'est pas expose) ; on passe par "Envoyer un message" (enter_tell
+# from_chat_message), qui le connait et ecarte deja les PNJ et soi-meme : il
+# ouvre la fenetre privee free_chat_<nom> (titre = nom). Les fenetres privees
+# ouvertes sont cachees le temps de l'appel pour reconnaitre la sienne ; elle
+# est refermee si elle ne l'etait pas, et tout est remis comme avant dans le
+# meme appel (rien n'est dessine entre deux).
+# PIEGE (plantage du 23/11) : ne JAMAIS parcourir les enfants de ui:interface
+# (getGroup) : l'un d'eux est d'une classe inconnue du Lua, lire une de ses
+# proprietes (meme id) dereference un pointeur nul (CReflectableLuaRef::getProp)
+# et fait planter le client, pcall n'y peut rien. Seules les fenetres connues
+# par leur id (PadUIMP.ids) sont lues, par getUI. Toute fenetre privee passe
+# par createFreeTeller, qui l'ouvre (open) a sa creation, et enter_tell la
+# rouvre : le on_open du modele (AMI_MP_OUVERTURE) la fait connaitre.
+INVITER_LUA = (
+    "-- Ajout (23/11) : Invitation equipe, dans le menu d'un message prive et\n"
+    "-- au clic droit d'un message du chat. Jamais de parcours de ui:interface\n"
+    "-- (un de ses enfants fait planter le jeu) : seulement les fenetres connues.\n"
+    "function PadUIMP:inviter()\n"
+    " local w=self.menuId and getUI('ui:interface:'..self.menuId)\n"
+    " if w and w.title~='' then runAH(nil,'talk','mode=0|text=/invite '..w.title) end\n"
+    "end\n"
+    "function PadUIChatInviter()\n"
+    " local caller,avant,nom=getUICaller(),{},nil\n"
+    " for id in pairs(PadUIMP.ids) do\n"
+    "  local g=getUI('ui:interface:'..id)\n"
+    "  if not g then PadUIMP.ids[id]=nil\n"
+    "  elseif g.active then avant[id]=g.opened;g.active=false end\n"
+    " end\n"
+    " local ok=pcall(runAH,caller,'enter_tell','from_chat_message')\n"
+    " for id in pairs(PadUIMP.ids) do\n"
+    "  local g=getUI('ui:interface:'..id)\n"
+    "  if g and avant[id]~=nil then\n"
+    "   if g.active then nom=g.title;pcall(resetCaptureKeyboard) end\n"
+    "   g.active=true;g.opened=avant[id]\n"
+    "  elseif g and g.active then\n"
+    "   nom=g.title;g.active=false;pcall(resetCaptureKeyboard)\n"
+    "  end\n"
+    " end\n"
+    " if ok and nom and nom~='' then runAH(nil,'talk','mode=0|text=/invite '..nom) end\n"
+    "end\n")
+# Le modele des fenetres privees : chaque ouverture (open, meme deja ouverte)
+# la fait connaitre de PadUIMP.
+AMI_MP_OUVERTURE = ('title="#title" resizer="true" openable="true" opened="true" ',
+                    'title="#title" resizer="true" openable="true" opened="true" '
+                    'on_open="lua" on_open_params="if PadUIMP then PadUIMP:connu(\'#id\') end" ')
+# Et sa ligne dans le menu d'un message du chat (patch du jeu du 22/11),
+# apres Ajouter aux amis.
+CHAT_EQUIPE = ('    <action id="add_friend"\n'
+               '        name="uimGcmAddToFriendList"\n'
+               '        handler="chat_add_friend"\n'
+               '        params="from_modal" />\n',
+               '    <action id="add_friend"\n'
+               '        name="uimGcmAddToFriendList"\n'
+               '        handler="chat_add_friend"\n'
+               '        params="from_modal" />\n'
+               '    <action id="padui_equipe" name="uimGcmInvit" handler="lua" params="PadUIChatInviter()" />\n')
 AMI_MP_LUA = ("function PadUIMP:connu(id) self.ids[id]=true end\n",
               "function PadUIMP:connu(id) self.ids[id]=true end\n"
               "-- Ajout : clic droit sur l'en-tete, le menu du jeu et Ajouter aux amis.\n"
@@ -2339,7 +2691,7 @@ AMI_MP_LUA = ("function PadUIMP:connu(id) self.ids[id]=true end\n",
               "function PadUIMP:ami()\n"
               " local b=self.menuId and getUI('ui:interface:'..self.menuId..':header_opened:new_friend')\n"
               " if b then runAH(b,'add_teller_to_friend_list','') end\n"
-              "end\n")
+              "end\n" + INVITER_LUA)
 
 
 def ami_message_prive(fichiers):
@@ -2352,9 +2704,17 @@ def ami_message_prive(fichiers):
         return
     if not all(xml.count(tete + AMI_MP_MENU[0]) == 1 for tete in AMI_MP_TETES):
         return
+    if xml.count(AMI_MP_OUVERTURE[0]) != 1:
+        return
+    xml = xml.replace(*AMI_MP_OUVERTURE)
     for tete in AMI_MP_TETES:
         xml = xml.replace(tete + AMI_MP_MENU[0], tete + AMI_MP_MENU[1])
-    fichiers["interaction.xml"] = xml.replace(AMI_MP_XML, AMI_MP_XML_NEUF)
+    xml = xml.replace(AMI_MP_XML, AMI_MP_XML_NEUF)
+    # Invitation equipe au clic droit d'un message du chat (si le menu du
+    # patch du 22/11 est la).
+    if xml.count(CHAT_EQUIPE[0]) == 1:
+        xml = xml.replace(*CHAT_EQUIPE)
+    fichiers["interaction.xml"] = xml
     fichiers["padui_settings.lua"] = lua.replace(*AMI_MP_LUA)
 
 
@@ -2515,8 +2875,9 @@ def joueur_jauges_lignes(fichiers):
 # ligne "Modifications enregistrees" reste dessous). Et le clic droit d'une
 # carte d'equipe propose "Quitter l'equipe" : quit_team du jeu, celui du menu
 # du canal Equipe, qui envoie TEAM:LEAVE.
+# 27/11 : 456, pour la ligne des deux cases de Zig Rappel (Equipe 36 px plus bas).
 PAGE_FENETRES = ('<group id="page1" w="342" h="384" x="8" y="-44" posref="TL TL" active="false">',
-                 '<group id="page1" w="342" h="420" x="8" y="-44" posref="TL TL" active="false">')
+                 '<group id="page1" w="342" h="456" x="8" y="-44" posref="TL TL" active="false">')
 QUITTER_EQUIPE = (
     "    <action id=\"kick\" name=\"uimDismiss\" handler=\"lua\" params=\"RyzomTeamUI:menuAction('kick')\" icon=\"r2ed_kicked_char.tga\" />\n",
     "    <action id=\"kick\" name=\"uimDismiss\" handler=\"lua\" params=\"RyzomTeamUI:menuAction('kick')\" icon=\"r2ed_kicked_char.tga\" />\n"
@@ -3302,26 +3663,30 @@ EQUIPE_ETIRER = [
      '-- Ajout : etirer une carte en tirant son coin en bas a droite (poignee\n'
      '-- native rz3 ;\n'
      '-- LOCK inactif). Mode Libre : cette carte seule ; Vertical, Horizontal :\n'
-     "-- toute l'equipe. Proportions gardees : le cote qui a le plus change donne\n"
-     '-- la taille, de 75 a 200 %, gardee pour ce personnage.\n'
+     "-- toute l'equipe. Proportions gardees, de 75 a 200 %, gardee pour ce\n"
+     '-- personnage.\n'
+     "-- Modifie (17/11) : seule la largeur compte, au pixel pres : a chaque\n"
+     "-- mouvement le jeu a agrandi la fenetre de dx (elle etait a v.cellW) ;\n"
+     "-- 1 % = 2 px, le pixel restant est garde pour le mouvement suivant\n"
+     "-- (v.resteEtire). Le coin reste sous la souris, la hauteur suit.\n"
      'function T:nativeResize(slot)\n'
      ' if T.inCoords then return end\n'
      ' slot=tonumber(slot)\n'
      ' local v=slot and T.cards[slot]\n'
      " if not ready() or T.failed or not T.uiReady or not T:isEnabled() or db(SAVE..'LOCKED')==1\n"
      '  or not v or not v.member or not v.window.active or not v.scale then return end\n'
-     ' local w,h=tonumber(v.window.w) or v.cellW,tonumber(v.window.h) or v.cellH\n'
-     ' local dw,dh=(w-v.cellW)/200,(h-v.cellH)/39\n'
-     ' if dw==0 and dh==0 then return end\n'
-     ' local large=math.abs(dw)>=math.abs(dh)\n'
+     ' local w=tonumber(v.window.w) or v.cellW\n'
      ' local cur=round(v.scale*100)\n'
-     ' local z=round((large and w/200 or h/39)*100)\n'
-     " -- Un pixel tire change toujours la taille d'au moins 1 %.\n"
-     ' if z==cur then z=cur+((large and dw or dh)>0 and 1 or -1) end\n'
-     ' z=clamp(z,75,200)\n'
+     ' local total=(w-v.cellW)+(v.resteEtire or 0)\n'
+     ' local pas=total>=0 and math.floor(total/2) or -math.floor(-total/2)\n'
+     ' local z=clamp(cur+pas,75,200)\n'
+     ' v.resteEtire=(z==cur+pas) and total-2*pas or 0\n'
      " if z==cur then changed(v.window,'w',v.cellW);changed(v.window,'h',v.cellH);return end\n"
      " store(T:mode()==2 and (SAVE..'FREE:'..slot..':ZOOM') or (SAVE..'ZOOM'),z)\n"
      ' T.lastTick=nil;T:update(true)\n'
+     " -- Mise a jour differee : la fenetre revient a la taille affichee, sinon\n"
+     " -- ce dx compterait deux fois au mouvement suivant.\n"
+     " if v.cellW~=2*z then changed(v.window,'w',v.cellW);changed(v.window,'h',v.cellH);v.resteEtire=0 end\n"
      'end\n'
      'function T:endNativeMove()\n'),
     ('    local width=T.barW\n'
@@ -4121,10 +4486,33 @@ def etirables(texte):
 
 # XP Bar (Atys Workshop) : sa barre etait coupee en bas (12 px de marge sous
 # l'en-tete, pas assez avec le cadre) ; 20 px, et la fenetre s'etire
-# (pop_min = pop_max avant, largeur et hauteur).
+# (pop_min = pop_max avant). 27/11 (Ludo) : en largeur seulement, la barre
+# suit la largeur de la fenetre (avant, seul le cadre s'etirait), la largeur
+# etiree est gardee a la connexion (relayout la remettait a sa largeur de
+# depart), et une croix ferme la fenetre (w_win_close.tga, celle du jeu).
 XPBAR_MARGE = "local SLACK_H = 12 "
 XPBAR_BORNES = "WIN, winW, WIN_H, winW, winW, WIN_H, WIN_H, INNER_H,"
 XPBAR_LARGEUR = "function() win.pop_max_w = self.winW end,"
+XPBAR_REMISE = "function() win.w = self.winW end,"
+XPBAR_RENDU = "\tself:relayout(win)\n"
+XPBAR_SUIT = ("\tself:relayout(win)\n"
+              "\t-- PadUI de la Lune : la barre suit la largeur de la fenetre etiree.\n"
+              "\tlocal ww = win.w\n"
+              "\tif type(ww) == \"number\" and ww ~= self.luneW then\n"
+              "\t\tself.luneW = ww\n"
+              "\t\tself.barW = math.max(20, ww - 2 * PAD_X - 2 * FRAME_X)\n"
+              "\t\tpcall(function() win:find(\"xp_back\").w = self.barW end)\n"
+              "\t\tpcall(function() win:find(\"xp_fill\").w = self.barW end)\n"
+              "\t\tforce = true\n"
+              "\tend\n")
+XPBAR_FIN_XML = ('\t\t\tcolor="255 255 255 255" global_color="false" hardtext="" active="false" />\n'
+                 '\t</group>\n</group>\n')
+XPBAR_CROIX = ('\t\t\tcolor="255 255 255 255" global_color="false" hardtext="" active="false" />\n'
+               '\t\t<ctrl type="button" id="xp_close" button_type="push_button" posref="TR TR" x="0" y="0"\n'
+               '\t\t\ttx_normal="w_win_close.tga" tx_pushed="w_win_close.tga" tx_over="W_button_14_over.tga"\n'
+               '\t\t\tglobal_color_normal="false" global_color_over="false" global_color_pushed="false"\n'
+               '\t\t\tonclick_l="lua" params_l="Xpbar:close()" />\n'
+               '\t</group>\n</group>\n')
 
 
 def xpbar_etirable(fichiers):
@@ -4135,8 +4523,15 @@ def xpbar_etirable(fichiers):
     if not all(texte.count(x) == 1 for x in (XPBAR_MARGE, XPBAR_BORNES, XPBAR_LARGEUR)):
         return {}
     texte = (texte.replace(XPBAR_MARGE, "local SLACK_H = 20 ")
-             .replace(XPBAR_BORNES, f"WIN, winW, WIN_H, winW, {ETIRE_W}, WIN_H, {ETIRE_H}, INNER_H,")
+             .replace(XPBAR_BORNES, f"WIN, winW, WIN_H, winW, {ETIRE_W}, WIN_H, WIN_H, INNER_H,")
              .replace(XPBAR_LARGEUR, f"function() win.pop_max_w = math.max(self.winW, {ETIRE_W}) end,"))
+    # Barre qui suit la largeur, largeur gardee, croix : chacune si sa ligne y est.
+    if texte.count(XPBAR_REMISE) == 1:
+        texte = texte.replace(XPBAR_REMISE, "function() if win.w < self.winW then win.w = self.winW end end,")
+    if texte.count(XPBAR_RENDU) == 1:
+        texte = texte.replace(XPBAR_RENDU, XPBAR_SUIT)
+    if texte.count(XPBAR_FIN_XML) == 1:
+        texte = texte.replace(XPBAR_FIN_XML, XPBAR_CROIX)
     return {lua: texte.encode("utf-8", "surrogateescape")}
 
 # Balises (Atys Workshop) : les fleches < > se maintiennent. Un appui long
@@ -4499,7 +4894,7 @@ def resists_clic_droit(fichiers):
     return resultat
 
 
-# Marche 0.1.0 : sa colonne de filtres (206 px) est faite pour l'anglais. En
+# Marche 0.1.0 (et 0.2.1, memes lignes) : sa colonne de filtres (206 px) est faite pour l'anglais. En
 # francais, « Vendeurs en ligne seulement » deborde de son cadre, et le
 # dernier chiffre de 999 999 999 (prix maximum) est coupe : texte plus court,
 # et le champ du prix maximum pris 12 px plus large sur celui du minimum.
@@ -4563,6 +4958,121 @@ FILTRES_MARCHE = {
         ('add(X.text(p .. "_pto", 102, -401,', 'add(X.text(p .. "_pto", 94, -401,'),
         ('add(X.edit(p .. "_pmax", 124, -396, 84,', 'add(X.edit(p .. "_pmax", 112, -396, 96,')],
 }
+
+
+# Le nom d'un mod d'Atys Workshop tel que le joueur le voit (/mods, Menu de la
+# Lune) : module -> (fichier, ancienne ligne, nouvelle ligne). Demande de Ludo
+# du 27/11 : Zig Recall s'appelle Zig Rappel.
+RENOMMAGES_ATYS = {
+    "zigrecall": ("mods/zigrecall/zigrecall_mod.lua",
+                  'name        = "Zig Recall",', 'name        = "Zig Rappel",'),
+}
+
+
+def mod_renomme(fichiers, module):
+    """Le manifeste du mod avec son nouveau nom (RENOMMAGES_ATYS) : {nom: bytes},
+    vide si la ligne n'y est pas (autre version du mod)."""
+    nom, ancien, neuf = RENOMMAGES_ATYS[module]
+    texte = fichiers.get(nom, b"").decode("utf-8", "surrogateescape")
+    if texte.count(ancien) != 1:
+        return {}
+    return {nom: texte.replace(ancien, neuf).encode("utf-8", "surrogateescape")}
+
+
+# Zig Rappel (28/11, Ludo : « le zig ne reste que quelques secondes dehors ») :
+# 1. le rangement a 85 m prenait la place POS du Zig, encore l'ancienne (loin)
+#    juste apres sa sortie : il etait range tout de suite. Range seulement s'il
+#    a ete vu pres du joueur, puis loin sur deux releves de suite.
+# 2. le changement de region etait la carte affichee qui change : Map View la
+#    fait basculer seul (ville / region). Il faut maintenant aussi un saut de
+#    la position du joueur (portail, teleportation) a 5 s pres.
+ZIG_TICK = ('\tlocal portalOn = ZR.triggerOn("portal")\n'
+            '\tif changed and portalOn then why = "portal"\n')
+ZIG_TICK_NEUF = ('\tlocal portalOn = ZR.triggerOn("portal")\n'
+                 '\t-- PadUI de la Lune : a region change is the map changing AND the player jumping (a portal, a\n'
+                 '\t-- teleport), within 5 s ; the shown map also changes by itself (Map View, city / region).\n'
+                 '\tif changed then self.mapAt = now end\n'
+                 '\tif jump then self.jumpAt = now end\n'
+                 '\tlocal region = (changed or jump) and now ~= nil and self.mapAt ~= nil and self.jumpAt ~= nil\n'
+                 '\t\tand math.abs(self.mapAt - self.jumpAt) <= 50\n'
+                 '\tif region and portalOn then why = "portal"\n')
+ZIG_LOIN = ('\t\tif z.out and not z.inBag then\n'
+            '\t\t\tlocal d = ZR.zigDistance(n)\n'
+            '\t\t\tlocal last = self.awaySent[n]\n'
+            '\t\t\tif d ~= nil and d > AWAY and (last == nil or now < last or now - last >= AWAY_COOLDOWN) then\n'
+            '\t\t\t\tif ZR.order("enter_bag", n) then\n'
+            '\t\t\t\t\tself.awaySent[n] = now\n'
+            '\t\t\t\t\tmod:say(mod:t("say.away", n, math.floor(d + 0.5)))\n'
+            '\t\t\t\tend\n'
+            '\t\t\tend\n'
+            '\t\tend\n')
+ZIG_LOIN_NEUF = ('\t\t-- PadUI de la Lune : tucked at the FIRST check past AWAY, once it was seen near the player (just out\n'
+                 '\t\t-- of the bag, its POS can still be the old place, far away). Waiting for a second check let it\n'
+                 '\t\t-- pass 100 m on a mount, where the server refuses the order. "Tucked" is said once it is in the\n'
+                 '\t\t-- bag ; still out AWAY_COOLDOWN ticks later, the order was refused.\n'
+                 '\t\tself.awayNear = self.awayNear or {}\n'
+                 '\t\tself.awayWait = self.awayWait or {}\n'
+                 '\t\tself.awayDist = self.awayDist or {}\n'
+                 '\t\tif z.out and not z.inBag then\n'
+                 '\t\t\tlocal d = ZR.zigDistance(n)\n'
+                 '\t\t\tif d ~= nil and d <= AWAY then self.awayNear[n] = true end\n'
+                 '\t\t\tlocal sent = self.awayWait[n]\n'
+                 '\t\t\tif sent ~= nil then\n'
+                 '\t\t\t\tif now < sent or now - sent >= AWAY_COOLDOWN then\n'
+                 '\t\t\t\t\tself.awayWait[n] = nil\n'
+                 '\t\t\t\t\tself.awayNear[n] = nil\n'
+                 '\t\t\t\t\tmod:say(mod:t("say.awayfail", n, math.floor((d or self.awayDist[n] or 0) + 0.5)))\n'
+                 '\t\t\t\tend\n'
+                 '\t\t\telseif d ~= nil and d > AWAY and self.awayNear[n] then\n'
+                 '\t\t\t\tif ZR.order("enter_bag", n) then\n'
+                 '\t\t\t\t\tself.awaySent[n] = now\n'
+                 '\t\t\t\t\tself.awayWait[n] = now\n'
+                 '\t\t\t\t\tself.awayDist[n] = d\n'
+                 '\t\t\t\tend\n'
+                 '\t\t\tend\n'
+                 '\t\telse\n'
+                 '\t\t\tif self.awayWait[n] ~= nil and z.inBag then\n'
+                 '\t\t\t\tmod:say(mod:t("say.away", n, math.floor(self.awayDist[n] + 0.5)))\n'
+                 '\t\t\tend\n'
+                 '\t\t\tself.awayWait[n] = nil\n'
+                 '\t\t\tself.awayNear[n] = nil\n'
+                 '\t\tend\n')
+# 4. (29/11) the order left at 101-103 m (log of Ludo, on a mount) : refused by the
+#    server past 100 m. Closer and more often : 70 m, every 3 ticks (0.3 s), and
+#    the message only once the Zig is really in the bag (strings added below).
+ZIG_CONST = ('local AWAY = 85           -- metres: a Zig further than this is tucked (the server\'s limit is 100)\n'
+             'local AWAY_EVERY = 10     -- ticks between distance checks\n')
+ZIG_CONST_NEUF = ('-- PadUI de la Lune : 70 m every 3 ticks (85 m every 10 let a mounted player pass 100 m).\n'
+                  'local AWAY = 70           -- metres: a Zig further than this is tucked (the server\'s limit is 100)\n'
+                  'local AWAY_EVERY = 3      -- ticks between distance checks\n'
+                  'mod:strings {\n'
+                  '\ten = { ["say.awayfail"] = "Zig %d is %d m away: too far, the game refused to tuck it into the bag." },\n'
+                  '\tfr = { ["say.awayfail"] = "Le Zig %d est à %d m : trop loin, le jeu a refusé de le ranger dans le sac." },\n'
+                  '\tde = { ["say.awayfail"] = "Zig %d ist %d m entfernt: zu weit, das Spiel hat das Einpacken abgelehnt." },\n'
+                  '\tes = { ["say.awayfail"] = "El Zig %d está a %d m: demasiado lejos, el juego no lo ha guardado en la bolsa." },\n'
+                  '}\n')
+# 3. (28/11, releve en jeu : « distances Zig 1 17275 m » a 95 m) la place POS
+#    est sur 64 bits (x et y en mm), getDbProp n'en rend que 32 (le y) :
+#    le Zig etait cru au point x = 0, a 17 km. getDbProp64 rend tout.
+ZIG_POS = '\tlocal ok, v = pcall(getDbProp, BEAST .. (ZIG_FIRST + n - 1) .. ":POS")\n'
+ZIG_POS_NEUF = ('\t-- PadUI de la Lune : POS is 64 bits (x and y in mm) ; getDbProp gives only 32 of them.\n'
+                '\tlocal ok, v = pcall(getDbProp64 or getDbProp, BEAST .. (ZIG_FIRST + n - 1) .. ":POS")\n'
+                '\tif ok and type(v) == "string" then v = math.tointeger(v) or tonumber(v) end\n')
+# Last change : an install without it is redone.
+ZIG_MARQUE = "PadUI de la Lune : 70 m every 3 ticks"
+
+
+def zig_retouches(fichiers):
+    """zigrecall.lua avec les deux corrections : {nom: bytes}, vide si une
+    des lignes n'y est pas (autre version du mod)."""
+    nom = "mods/zigrecall/zigrecall.lua"
+    texte = fichiers.get(nom, b"").decode("utf-8", "surrogateescape")
+    if (texte.count(ZIG_TICK) != 1 or texte.count(ZIG_LOIN) != 1 or texte.count(ZIG_POS) != 1
+            or texte.count(ZIG_CONST) != 1):
+        return {}
+    texte = (texte.replace(ZIG_TICK, ZIG_TICK_NEUF).replace(ZIG_LOIN, ZIG_LOIN_NEUF)
+             .replace(ZIG_POS, ZIG_POS_NEUF).replace(ZIG_CONST, ZIG_CONST_NEUF))
+    return {nom: texte.encode("utf-8", "surrogateescape")}
 
 
 def marche_filtres(fichiers):
@@ -4679,6 +5189,36 @@ def epingles_reduites(dossier, fichiers):
     return reduites
 
 
+# MapHook (fichier commun a Map Pins et Prospector, la copie chargee la premiere
+# sert) : pas de redessin de la carte quand elle est fermee (18/11, mesure
+# /perf : MapHook.redraw jusqu'a 63 ms d'un bloc). Le jeu rappelle
+# game:onLoadMap a chaque ouverture de la carte (CGroupMap::loadMap) et la
+# decharge a la fermeture : un redessin carte fermee ne servait a rien.
+MAPHOOK_FICHIERS = {"mappins": "mods/mappins/mappins_maphook.lua",
+                    "prospector": "mods/prospector/prospector_maphook.lua"}
+MAPHOOK_REDRAW = ('function MapHook.redraw()\n'
+                  '\tif game ~= nil and game.currentMap ~= nil and type(game.onLoadMap) == "function" then\n')
+MAPHOOK_REDRAW_NEUF = ('function MapHook.redraw()\n'
+                       '\t-- Ajout de l\'installateur PadUI (18/11) : carte fermee, rien a redessiner ; le\n'
+                       '\t-- jeu rappelle game:onLoadMap a chaque ouverture (CGroupMap::loadMap).\n'
+                       '\tlocal okCarte, carte = pcall(getUI, "ui:interface:map")\n'
+                       '\tif okCarte and carte ~= nil and carte.active == false then return end\n'
+                       '\tif game ~= nil and game.currentMap ~= nil and type(game.onLoadMap) == "function" then\n')
+
+
+def carte_fermee_sans_redessin(fichiers, module):
+    """Le MapHook du mod avec le redessin coupe carte fermee : {nom: bytes},
+    vide si le fichier ou la fonction n'y sont pas tels qu'attendus."""
+    nom = MAPHOOK_FICHIERS[module]
+    texte = fichiers.get(nom)
+    if not isinstance(texte, bytes):
+        return {}
+    texte = texte.decode("utf-8", "surrogateescape")
+    if texte.count(MAPHOOK_REDRAW) != 1:
+        return {}
+    return {nom: texte.replace(MAPHOOK_REDRAW, MAPHOOK_REDRAW_NEUF).encode("utf-8", "surrogateescape")}
+
+
 def mod_atys_a_jour(profil, module):
     """Vrai si le mod d'Atys Workshop est déjà dans le profil, dans la version
     de son archive (MODS_ATYS) ; pour Map Pins, avec ses petites épingles."""
@@ -4713,12 +5253,23 @@ def mod_atys_a_jour(profil, module):
         if module == "xpbar":
             with open(os.path.join(dossier_user(profil), "mods", ident, "xpbar.lua"),
                       encoding="utf-8", errors="replace") as f:
-                if "local SLACK_H = 20 " not in f.read():
+                lu = f.read()
+                if "local SLACK_H = 20 " not in lu or 'id="xp_close"' not in lu or "self.luneW" not in lu:
                     return False
         if module == "compass":
             with open(os.path.join(dossier_user(profil), "mods", ident, "compass_strip.lua"),
                       encoding="utf-8", errors="replace") as f:
                 if MENU_COMPASS_NEUF[0] not in f.read():
+                    return False
+        if module == "zigrecall":
+            with open(os.path.join(dossier_user(profil), "mods", ident, "zigrecall.lua"),
+                      encoding="utf-8", errors="replace") as f:
+                if ZIG_MARQUE not in f.read():
+                    return False
+        if module in RENOMMAGES_ATYS:
+            nom, _ancien, neuf = RENOMMAGES_ATYS[module]
+            with open(os.path.join(dossier_user(profil), nom), encoding="utf-8", errors="replace") as f:
+                if neuf not in f.read():
                     return False
         if module == "market":
             with open(os.path.join(dossier_user(profil), "mods", ident, "market_win.lua"),
@@ -4740,6 +5291,11 @@ def mod_atys_a_jour(profil, module):
             with open(os.path.join(dossier_user(profil), "mods", ident, "resists_strings.lua"),
                       encoding="utf-8", errors="replace") as f:
                 if "Infos monstre" in f.read():
+                    return False
+        if module in MAPHOOK_FICHIERS:
+            with open(os.path.join(dossier_user(profil), MAPHOOK_FICHIERS[module]),
+                      encoding="utf-8", errors="replace") as f:
+                if "carte fermee, rien a redessiner" not in f.read():
                     return False
     except OSError:
         return False
@@ -4774,6 +5330,8 @@ def fichiers_mods(dossier, profil, modules, releve=None):
         fichiers.update(telecharger_mod_atys(module, dossier))
         if module == "mappins":
             fichiers.update(epingles_reduites(dossier, fichiers))
+        if module in MAPHOOK_FICHIERS:
+            fichiers.update(carte_fermee_sans_redessin(fichiers, module))
         if module == "resists":
             fichiers.update(resists_clic_droit(fichiers))
         if module == "xpbar":
@@ -4790,6 +5348,10 @@ def fichiers_mods(dossier, profil, modules, releve=None):
             fichiers.update(bulles_atys(fichiers))
         if module == "market":
             fichiers.update(marche_filtres(fichiers))
+        if module in RENOMMAGES_ATYS:
+            fichiers.update(mod_renomme(fichiers, module))
+        if module == "zigrecall":
+            fichiers.update(zig_retouches(fichiers))
     if MOD_CRAFT in mods:
         fichiers.update(donnees_craft(profil, dossier))
     if MOD_FORAGE in mods:
@@ -4999,9 +5561,16 @@ def retraits(paquet, profil, modules):
                 if not nom.startswith("mods/"):
                     retirer(nom)
     # Les cartes d'Elke : seulement si c'est bien nous qui les avons mises.
-    if "cartes" not in modules and os.path.isfile(os.path.join(user, "elke_cartes_LICENSE.txt")):
-        for f in par_id.get("cartes", {}).get("telecharger", {}).get("fichiers", []):
-            retirer(f["nom"])
+    # anciens : les PNG d'avant les DDS (18/11) ; avec les deux dans user/, le
+    # jeu pourrait encore prendre le PNG, lent a ouvrir. Retires aussi quand la
+    # case reste cochee.
+    infos_cartes = par_id.get("cartes", {}).get("telecharger", {})
+    if os.path.isfile(os.path.join(user, "elke_cartes_LICENSE.txt")):
+        if "cartes" not in modules:
+            for f in infos_cartes.get("fichiers", []):
+                retirer(f["nom"])
+        for nom in infos_cartes.get("anciens", []):
+            retirer(nom)
     # Nos mods decoches sortent aussi de la liste du Mod Loader, et ceux
     # d'Atys Workshop qui y sont (CONNUS_MODLOADER).
     liste = os.path.join(user, "mods", "modloader_list.lua")
@@ -5040,7 +5609,7 @@ def modloader_present(profil):
 
 
 def modloader_a_jour(profil):
-    """Vrai si le Mod Loader du profil est en VERSION_MODLOADER (1.5.0) ou
+    """Vrai si le Mod Loader du profil est en VERSION_MODLOADER (1.12.0) ou
     plus, deja sans sa barre (MARQUE_BARRE) ; avant la 1.0.0, pas de
     ModLoader.VERSION."""
     if not modloader_present(profil):

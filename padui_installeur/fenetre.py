@@ -31,7 +31,7 @@ GROUPES = {}
 GROUPE_DE = {m: g for g, (_n, membres) in GROUPES.items() for m in membres}
 # Sans case : les options de nos fenetres (reglages, une retouche de
 # l'interface) viennent avec Forage, Artisanat ou Deplacement.
-AUTOMATIQUES = {"reglages": ("forage", "craft", "deplacer")}
+AUTOMATIQUES = {"reglages": ("forage", "craft", "deplacer", "usure", "zigrecall")}
 # Le Menu de la Lune vient avec le premier mod installe.
 MENU_LUNE = "menu_lune"
 # Les retouches de l'interface de PadUI : toujours installees, sans case
@@ -51,6 +51,9 @@ CARTE, BORD = "#141e21", "#24343a"
 # New textures online (11/11/2026): the install button is ringed in yellow,
 # brighter than the gold of the module marks, so that it catches the eye.
 JAUNE = "#ffd84d"
+# Reglage : le dossier du jeu ou installer PadUI au redemarrage qui suit une
+# mise a jour de l'installateur (installer_apres_maj).
+APRES_MAJ = "installer_apres_maj"
 SUFFIXE_TEXTURES = "   ★ nouvelles en ligne"
 STYLE = f"""
 QWidget {{ color: {TEXTE}; font-size: 9pt; }}
@@ -965,6 +968,14 @@ class Fenetre(QWidget):
         return champ.text().strip() if boite.exec() == QDialog.Accepted else ""
 
     def _mettre_a_jour_installateur(self, mdp=""):
+        # Ajout (23/11, Ludo) : la mise a jour enchaine l'installation de PadUI
+        # (redemarrage puis « Sauvegarder puis installer » tout seul, voir
+        # installer_apres_maj). Ryzom doit donc etre ferme avant de telecharger,
+        # pas apres.
+        if moteur.ryzom_lance():
+            QMessageBox.warning(self, "Installateur PadUI",
+                                "Ryzom est lancé : ferme-le d'abord. La mise à jour installe PadUI juste après.")
+            return
         # Le mot de passe garde sur cet ordinateur d'abord ; s'il est refuse
         # (un ancien), on le redemande au lieu de s'arreter sur l'erreur.
         mdp = mdp or self.mdp.text().strip() or self._demander_mdp()
@@ -997,12 +1008,43 @@ class Fenetre(QWidget):
             QMessageBox.critical(self, "Installateur PadUI", str(e))
             return
         attente.close()
-        QSettings("La Lune Eternelle", "PadUI-Installateur").setValue("mdp", mdp)
+        reglages = QSettings("La Lune Eternelle", "PadUI-Installateur")
+        reglages.setValue("mdp", mdp)
         self.mdp.setText(mdp)
-        QMessageBox.information(self, "Installateur PadUI", message + "\n\nL'installateur va redémarrer.")
+        # Le dossier du jeu a installer au redemarrage (installer_apres_maj).
+        profil = self.profil.currentData()
+        if profil:
+            reglages.setValue(APRES_MAJ, profil)
+            reglages.sync()
+        QMessageBox.information(self, "Installateur PadUI", message + (
+            "\n\nL'installateur va redémarrer puis installer PadUI." if profil
+            else "\n\nL'installateur va redémarrer."))
         if miseajour.relancer():
             self.garder_place()
             QApplication.quit()
+        else:
+            reglages.remove(APRES_MAJ)
+
+    def installer_apres_maj(self):
+        """Juste après une mise à jour de l'installateur (23/11) : « Sauvegarder
+        puis installer » tout seul, dans le dossier du jeu d'avant, avec les
+        cases cochées d'après ce qui y est installé. Une seule fois : la note
+        est effacée avant, même si l'installation échoue."""
+        reglages = QSettings("La Lune Eternelle", "PadUI-Installateur")
+        profil = reglages.value(APRES_MAJ, "")
+        if not profil:
+            return
+        reglages.remove(APRES_MAJ)
+        reglages.sync()
+        i = self.profil.findData(profil)
+        if i < 0:
+            self.profil.addItem(profil, profil)
+            i = self.profil.count() - 1
+        self.profil.setCurrentIndex(i)
+        if self.maj.isChecked():
+            self.maj.setChecked(False)
+        self._ecrire("Installateur mis à jour : installation de PadUI.")
+        self._installer()
 
     def garder_place(self):
         """La place et la taille de la fenêtre, écran compris : la prochaine
@@ -1112,4 +1154,6 @@ def main():
         cadre.moveCenter(ecran.center())
         fenetre.move(max(ecran.left(), cadre.left()), max(ecran.top(), cadre.top()))
     fenetre.show()
+    # Apres une mise a jour de l'installateur : l'installation suit seule.
+    QTimer.singleShot(300, fenetre.installer_apres_maj)
     return app.exec()

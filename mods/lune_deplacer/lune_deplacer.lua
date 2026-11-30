@@ -7,10 +7,9 @@
 -- l'objet en source. Une pile ouvre la fenetre "combien ?" du jeu, deja
 -- remplie avec la pile entiere : on la valide par sa propre procedure
 -- (stack_dialog_ok), comme le bouton OK. Un objet part apres la confirmation
--- du precedent (sa case source a change ; vers le hall de guilde, le contenu
--- du hall aussi : le jeu vide la case du sac sans attendre le serveur, et le
--- compteur de session du hall ne monte pas a chaque depot), sinon le hall
--- refuse les suivants.
+-- du precedent (sa case source a change). Vers le hall de guilde, par lots
+-- (depuis le 27/11/2026, voir stepHall) : le hall seul confirme un depot (le
+-- jeu vide la case du sac d'une pile sans attendre le serveur).
 --
 -- Le hall a plusieurs coffres : le troisieme choix (Coffre) dit lequel. C'est
 -- le coffre affiche par la fenetre du jeu (le meme reglage).
@@ -44,6 +43,10 @@ local COFFRES_MAX = 20          -- SERVER:GUILD:CHEST:0 a 19
 local MAX_CASES = 2000          -- garde-fou : un inventaire en a au plus 1000
 local ATTENTE_MAX = 40          -- ticks serveur (environ 4 s) sans reponse : on arrete
 local ESSAIS_MAX = 3           -- envois d'un meme objet avant d'arreter (hall : voir step)
+-- Vers le hall (depuis le 27/11/2026) : LOT_HALL depots envoyes d'un coup, puis
+-- on attend que le hall ne bouge plus pendant CALME ticks.
+local LOT_HALL = 10
+local CALME = 5
 
 local SLOT = 44
 -- La fenetre s'etire en largeur et en hauteur : de COLS_MIN a COLS_MAX
@@ -585,12 +588,16 @@ end
 
 -- Le contenu des cases de la destination (fiche et quantite) en un texte :
 -- il change quand le serveur a range l'objet.
-function D:empreinte(cases)
+function D:etat(cases)
 	local t = {}
 	for i, case in ipairs(cases) do
 		t[i] = fiche(case.db) .. "x" .. (tonumber(getDbProp(case.db .. ":QUANTITY")) or 0)
 	end
-	return table.concat(t, ",")
+	return t
+end
+
+function D:empreinte(cases)
+	return table.concat(self:etat(cases), ",")
 end
 
 function D:finish(texte)
@@ -606,11 +613,11 @@ end
 -- suivant part dans le tick meme ou le precedent est confirme (avant : au tick
 -- d'apres) ; les objets qui ont bouge depuis la selection sont sautes tous dans
 -- le meme tick (avant : un tick chacun). L'attente de la confirmation reste.
--- Vers le hall, le suivant part toujours au tick d'apres, comme avant (voir
--- l'en-tete : le hall refusait les depots trop rapproches).
+-- Vers le hall : stepHall, par lots.
 function D:step()
 	local q = self.queue
 	if q == nil then return end
+	if q.versHall then return self:stepHall() end
 	local w = q.waiting
 	if w then
 		local parti = fiche(w.db) ~= w.fiche
@@ -667,6 +674,89 @@ function D:envoyer(o, essais, avant)
 	local pile = getUI("ui:interface:stack_dialog")
 	if pile ~= nil and pile.active then runAH(nil, "proc", "stack_dialog_ok") end
 	return true
+end
+
+-- Vers le hall, par lots (27/11/2026). Le serveur (ryzomcore,
+-- CGuild::putItem) ne verifie pas le compteur de session pour un depot et
+-- range l'objet lui-meme dans une case libre : rien n'oblige a attendre la
+-- reponse de chaque depot. LOT_HALL depots partent dans le meme tick ; le lot
+-- est fini quand chaque objet a quitte le sac et que le hall n'a plus bouge
+-- depuis CALME ticks (ou apres ATTENTE_MAX ticks). Ceux restes dans le sac
+-- repartent dans le lot suivant, ESSAIS_MAX envois au plus chacun.
+function D:deposer(o)
+	local libre = self:caseLibre()
+	if libre == nil then return false end
+	self.queue.reserved[libre.db] = true
+	runAH(getUI(libre.id), "swap_item", "src=" .. o.id)
+	local pile = getUI("ui:interface:stack_dialog")
+	if pile ~= nil and pile.active then runAH(nil, "proc", "stack_dialog_ok") end
+	return true
+end
+
+function D:stepHall()
+	local q = self.queue
+	local lot = q.lot
+	local objets = {}
+	if lot then
+		local etat = self:etat(q.dest)
+		local e = table.concat(etat, ",")
+		if e ~= lot.empreinte then
+			lot.empreinte, lot.calme, lot.bouge = e, 0, true
+		else
+			lot.calme = lot.calme + 1
+		end
+		lot.ticks = lot.ticks + 1
+		local encore, partis = {}, 0
+		for _, o in ipairs(lot.objets) do
+			if fiche(o.db) == o.fiche then table.insert(encore, o) else partis = partis + 1 end
+		end
+		local fini = #encore == 0 and lot.bouge and lot.calme >= CALME
+		if not fini and lot.ticks <= ATTENTE_MAX then return end
+		-- a stack leaves the bag at once (the game empties its slot without
+		-- waiting): only the hall slots that changed prove a deposit
+		local arrives = 0
+		for i, v in ipairs(etat) do
+			if v ~= lot.avant[i] and not v:find("^0x") then arrives = arrives + 1 end
+		end
+		q.done = q.done + math.min(partis, arrives)
+		q.lot = nil
+		self:status(mod:t("running", q.done, #q.items))
+		-- still in the bag: sent again first, up to ESSAIS_MAX times
+		for _, o in ipairs(encore) do
+			o.essais = o.essais + 1
+			if o.essais > ESSAIS_MAX or getUI(o.id) == nil then
+				self:finish(mod:t("stopped", q.done))
+				return
+			end
+			table.insert(objets, o)
+		end
+	end
+	while #objets < LOT_HALL do
+		local o = q.items[q.next]
+		if o == nil then break end
+		q.next = q.next + 1
+		if fiche(o.db) == o.fiche and getUI(o.id) ~= nil then
+			o.essais = 1
+			table.insert(objets, o)
+		end
+	end
+	if #objets == 0 then
+		self:finish(mod:t("done", q.done))
+		return
+	end
+	-- the hall is up to date now: every empty slot can be used again
+	q.reserved = {}
+	local envoyes = {}
+	for _, o in ipairs(objets) do
+		if not self:deposer(o) then break end
+		table.insert(envoyes, o)
+	end
+	if #envoyes == 0 then
+		self:finish(mod:t("stopped", q.done))
+		return
+	end
+	local avant = self:etat(q.dest)
+	q.lot = { objets = envoyes, avant = avant, empreinte = table.concat(avant, ","), calme = 0, bouge = false, ticks = 0 }
 end
 
 function D:tick()

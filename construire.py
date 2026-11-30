@@ -35,17 +35,24 @@ XIOM = os.path.expanduser("~/jeu/ryzom/zyroom/xiom-dev")
 # Cartes scientifiques d'Elke (CC-BY-SA 4.0) : sa licence et son mode d'emploi
 # voyagent avec les images, comme la licence le demande.
 ELKE = os.path.expanduser("~/jeu/ryzom/map ryzom (elke)/scientific")
-CARTES = ["almati_map.png", "fyros_map.png", "kitiniere_map.png", "matis_map.png",
-          "newbieland_map.png", "pr_bagne_map.png", "pr_route_gouffre_map.png",
-          "pr_source_map.png", "pr_terre_map.png", "silan_map.png", "tryker_map.png",
-          "zorai_map.png"]
+CARTES = ["almati_map.dds", "fyros_map.dds", "kitiniere_map.dds", "matis_map.dds",
+          "newbieland_map.dds", "pr_bagne_map.dds", "pr_route_gouffre_map.dds",
+          "pr_source_map.dds", "pr_terre_map.dds", "silan_map.dds", "tryker_map.dds",
+          "zorai_map.dds"]
+# Les PNG livres jusqu'a la 1.3.x : retires de user/ quand les DDS arrivent
+# (avec les deux, le jeu pourrait encore prendre le PNG).
+CARTES_PNG = [nom[:-4] + ".png" for nom in CARTES]
 LICENCE_ELKE = {"elke_cartes_LICENSE.txt": "LICENSE.txt", "elke_cartes_README.txt": "README.txt"}
 # Les cartes ne voyagent pas dans l'installateur : il les telecharge depuis
-# xiom.be si la case est cochee. Elles y sont deposees en 256 couleurs (sans
-# perte visible, 149 -> 66 Mo ; almati_map.png l'est deja dans le jeu), dans
-# un dossier public : leur licence CC-BY-SA le permet.
-SITE_CARTES = os.path.expanduser("~/jeu/ryzom/xiom-dev/site-domaine/padui/cartes")
-URL_CARTES = "https://xiom.be/padui/cartes/"
+# xiom.be si la case est cochee, dans un dossier public : leur licence
+# CC-BY-SA le permet. Depuis le 18/11 en DDS DXT1 (cartes_dds.py) : en PNG, le
+# jeu agrandissait chaque carte en 8192 x 8192 RGBA (256 Mo) et calculait ses
+# mipmaps a chaque ouverture. Depuis le 19/11 en puissance de 2 avec mipmaps,
+# dans cartes/mipmaps/ : sans eux, les bords de region (1 pixel) devenaient
+# des pointilles une fois la carte reduite. Les DDS du 18/11 restent dans
+# cartes/ pour les installateurs 1.3.17 (ils en verifient l'empreinte).
+SITE_CARTES = os.path.expanduser("~/jeu/ryzom/xiom-dev/site-domaine/padui/cartes/mipmaps")
+URL_CARTES = "https://xiom.be/padui/cartes/mipmaps/"
 # Le profil du jeu de Xiom : ses drapeaux sont partages (donnees/drapeaux.json).
 PROFIL_XIOM = os.path.expanduser("~/.local/share/Ryzom/0")
 PAQUET = os.path.join(ICI, "paquet")
@@ -161,7 +168,7 @@ FICHIERS = {
 # est dans mods/lune_forage/ ; son releve (lune_forage_data.lua) est fabrique
 # a l'installation.
 for module, mod in (("forage", "lune_forage"), ("deplacer", "lune_deplacer"), ("menu_lune", "lune_menu"),
-                    ("craft", "lune_craft"), ("beacon", "lune_balise")):
+                    ("craft", "lune_craft"), ("beacon", "lune_balise"), ("usure", "lune_usure")):
     FICHIERS[module] = [f"mods/{mod}/" + n for n in sorted(os.listdir(os.path.join(ICI, "mods", mod)))
                         if n.endswith((".lua", ".tga"))]
 
@@ -256,27 +263,20 @@ def curseurs(dossier):
 
 
 def cartes_du_site():
-    """Prépare site-domaine/padui/cartes/ : cartes en 256 couleurs, licence et
-    README d'Elke, et cartes.json (taille et empreinte de chaque fichier).
-
-    Une carte déjà convertie depuis la même source n'est pas refaite (la
-    conversion prend une minute par grande carte)."""
+    """Prépare site-domaine/padui/cartes/ : licence et README d'Elke, et
+    cartes.json (taille et empreinte de chaque fichier). Les cartes DDS sont
+    faites à part par cartes_dds.py (le Pillow du système n'écrit pas le DXT) :
+    ici on vérifie seulement qu'elles sont là."""
     import hashlib
-    from PIL import Image
     os.makedirs(SITE_CARTES, exist_ok=True)
     liste = []
     for nom in CARTES + list(LICENCE_ELKE):
         cible = os.path.join(SITE_CARTES, nom)
         if nom in LICENCE_ELKE:
             shutil.copy(os.path.join(ELKE, LICENCE_ELKE[nom]), cible)
-        else:
-            source = os.path.join(MODIFIE, nom)
-            if not os.path.isfile(cible) or os.path.getmtime(cible) < os.path.getmtime(source):
-                image = Image.open(source)
-                if image.mode != "P":
-                    image = image.convert("RGB").quantize(
-                        colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
-                image.save(cible, optimize=True)
+        elif not os.path.isfile(cible):
+            sys.exit(f"{nom} manque dans {SITE_CARTES} : lancer d'abord\n"
+                     "~/jeu/ryzom/ryzom-textures-hd/.venv/bin/python ~/jeu/ryzom/padui/installeur/cartes_dds.py")
         with open(cible, "rb") as f:
             contenu = f.read()
         liste.append({"nom": nom, "taille": len(contenu), "sha256": hashlib.sha256(contenu).hexdigest()})
@@ -403,6 +403,31 @@ def blocs_a_la_main(origine):
     for nom, liste in blocs_inventaire().items():
         base.setdefault(nom, []).extend(liste)
     return {"base": base, "reglages": blocs_reglages(origine)}
+
+
+# Les bulles des cases de la page Fenetres des reglages, dans l'ordre de
+# S.windows (padui_settings.lua).
+BULLES_FENETRES = (
+    "Affiche la fenêtre compacte de l’équipe.",
+    "Affiche l’encombrement du sac.",
+    "Affiche la barre d’objets de PadUI.",
+    "Allume PadAuras : les effets en cours sur toi et leur durée.",
+    "Affiche la fenêtre de ton personnage : vie, sève, endurance, concentration.",
+    "Affiche la fenêtre de la cible.",
+    "Affiche les minuteurs de PadUI.",
+    "Affiche la fenêtre Forage de la Lune (/lune).",
+    "Affiche la fenêtre Artisanat de la Lune (/craft).",
+    "Affiche la fenêtre Déplacement multiple (/move).",
+    "Affiche la barre d’expérience (/xpbar).",
+    "Allume Résistances : la fenêtre s’ouvre seule quand ta cible résiste à quelque chose.",
+    "Affiche le bandeau radar en haut de l’écran.",
+    "Affiche la fenêtre Suivi des récoltes (Harvest Tracker).",
+    "Affiche le Menu de la Lune.",
+    "Affiche la fenêtre Balises.",
+    "Zig Rappel : range tout seul tes Zigs dans le sac quand tu quittes, te téléportes, "
+    "changes de région ou entres dans ton appartement ou le hall de guilde.",
+    "Zig Rappel : range un Zig dans le sac dès qu’il s’éloigne à plus de 70 m de toi.",
+)
 
 
 def blocs_reglages(origine):
@@ -1212,7 +1237,7 @@ end
 # Environs : recolorer a l'arrivee les annonces de rois et de nommes (voir
 # blocs_retours).
 # Le nombre de fenetres de mods de FENETRES_MODS (MEMOIRE_OPACITE_LUA).
-NB_MODS_OPACITE = 47
+NB_MODS_OPACITE = 48
 
 MEMOIRE_OPACITE_LUA = """-- Ajout : la memoire d'opacite des fenetres (reglee au clic droit). Une
 -- valeur par fenetre, a son rang (fenetres du jeu de PadUINativeWindows, puis
@@ -1227,7 +1252,7 @@ local ALPHA='UI:SAVE:PADUI:ALPHA:'
 -- ne retient pas leur opacite), la boussole, celles de PadUI et les tchats,
 -- apres celles du jeu. Leur rang ne doit pas changer : n'ajouter qu'a la fin
 -- (et a NB_MODS_OPACITE).
-local FENETRES_MODS={'ui:interface:lune_menu_main','ui:interface:lune_commandes','ui:interface:lune_deplacer_main','ui:interface:lune_forage_main','ui:interface:craft_main','ui:interface:craft_preview','ui:interface:craft_pinned','ui:interface:beacon_main','ui:interface:compass_main','ui:interface:mappins_main','ui:interface:resists_main','ui:interface:tracker_main','ui:interface:xpbar_main','ui:interface:compass','ui:interface:target','ui:interface:player','ui:interface:team_compact','ui:interface:inventory_compact','ui:interface:padui_items','ui:interface:padui_auras','ui:interface:padui_settings','ui:interface:padui_timers','ui:interface:padui_mobs','ui:interface:padui_boss_alert','ui:interface:main_chat','ui:interface:guild_chat','ui:interface:team_chat','ui:interface:region_chat','ui:interface:universe_chat','ui:interface:around_me','ui:interface:dynamic_chat0','ui:interface:dynamic_chat1','ui:interface:dynamic_chat2','ui:interface:dynamic_chat3','ui:interface:dynamic_chat4','ui:interface:dynamic_chat5','ui:interface:dynamic_chat6','ui:interface:dynamic_chat7','ui:interface:phrase_composition','ui:interface:bonus_malus','ui:interface:players_main','ui:interface:tracker_gauges','ui:interface:market_main','ui:interface:prospector_main','ui:interface:prospector_gauges','ui:interface:prospector_forecast','ui:interface:prospector_storms'}
+local FENETRES_MODS={'ui:interface:lune_menu_main','ui:interface:lune_commandes','ui:interface:lune_deplacer_main','ui:interface:lune_forage_main','ui:interface:craft_main','ui:interface:craft_preview','ui:interface:craft_pinned','ui:interface:beacon_main','ui:interface:compass_main','ui:interface:mappins_main','ui:interface:resists_main','ui:interface:tracker_main','ui:interface:xpbar_main','ui:interface:compass','ui:interface:target','ui:interface:player','ui:interface:team_compact','ui:interface:inventory_compact','ui:interface:padui_items','ui:interface:padui_auras','ui:interface:padui_settings','ui:interface:padui_timers','ui:interface:padui_mobs','ui:interface:padui_boss_alert','ui:interface:main_chat','ui:interface:guild_chat','ui:interface:team_chat','ui:interface:region_chat','ui:interface:universe_chat','ui:interface:around_me','ui:interface:dynamic_chat0','ui:interface:dynamic_chat1','ui:interface:dynamic_chat2','ui:interface:dynamic_chat3','ui:interface:dynamic_chat4','ui:interface:dynamic_chat5','ui:interface:dynamic_chat6','ui:interface:dynamic_chat7','ui:interface:phrase_composition','ui:interface:bonus_malus','ui:interface:players_main','ui:interface:tracker_gauges','ui:interface:market_main','ui:interface:prospector_main','ui:interface:prospector_gauges','ui:interface:prospector_forecast','ui:interface:prospector_storms','ui:interface:lune_usure_main'}
 local function fenetresRetenues()
  local liste={}
  for _,p in ipairs(PadUINativeWindows or {}) do liste[#liste+1]=p end
@@ -1345,11 +1370,30 @@ end
 -- et rend la carte entierement dezoomee : 4 crans au plus, rien au-dela du
 -- monde. Sur une ile, rien (le jeu y coupe son bouton retour : une ile ne se
 -- voit pas sur la carte du monde).
+-- Modifie (18/11, Ludo : depuis une ville, le bouton ramenait a la carte
+-- d'Atys) : il remonte cran par cran et s'arrete sur la carte du continent
+-- (continent_*, cont_* : noms de ryzom.world) ; depuis le continent, un clic
+-- remonte au monde. Le nom de la carte affichee est sa propriete map, que
+-- map_back change aussitot (CGroupMap::setMap) ; lu seulement quand la carte
+-- a une texture (map sans carte chargee ferait planter le client).
 function PadUILuneMonde()
  local m='ui:interface:map:content:map_content:actual_map'
  local g=getUI(m)
  if not g or g:isIsland() then return end
- for i=1,4 do runAH(nil,'map_back','map='..m) end
+ local function nom()
+  local ok,t=pcall(function() return g.texture end)
+  if not ok or type(t)~='string' or t=='' then return nil end
+  local ok2,n=pcall(function() return g.map end)
+  if ok2 and type(n)=='string' then return n end
+ end
+ for i=1,4 do
+  local avant=nom()
+  if not avant then return end
+  runAH(nil,'map_back','map='..m)
+  local apres=nom()
+  if not apres or apres==avant then return end
+  if apres:find('^continent_') or apres:find('^cont_') then return end
+ end
 end
 -- Ajout (09/11) : recentrer sur moi, meme depuis une autre carte. Le bouton
 -- centrer du jeu (map_center) ne recentre que la carte affichee : remonte a
@@ -1861,6 +1905,114 @@ function Q:chooseModIndex(n)
  Q.lastRefresh=nil
  local window=getUI(ROOT)
  if window then window:invalidateCoords() end
+end
+"""
+
+
+# Editer action (23/11, demande de Ludo) : la fenetre s'ouvre a la hauteur de
+# sa composition, sans barre de defilement (voir phrase.xml plus bas).
+PHRASE_TAILLE_LUA = """-- Ajout (23/11) : Editer action s'ouvre a la hauteur de sa composition, une
+-- ligne de 28 px par brique (racine, obligatoires, options, credits), sans
+-- barre de defilement. Les liaisons de phrase.xml gardent des hauteurs fixes
+-- (en secours) ; ce code les corrige a chaque image ou la fenetre est
+-- affichee (setOnDraw, accroche par S:tick). Mesures du jeu : liste a 2 px du
+-- haut + 4 de marge, fond = liste + 36, colonnes = liste - 2, fenetre =
+-- haut du fond + liste + 74, jamais moins que les 352 px du jeu (la colonne
+-- de droite : total, description, balance, boutons).
+local PHRASE='ui:interface:phrase_composition'
+local function phrasePoser(e,k,v) if e and e[k]~=v then e[k]=v end end
+function PadUIPhraseTaille()
+ local e=PadUIPhraseElements
+ if not e then
+  local P=PHRASE..':header_opened'
+  -- padui_back : seulement la fenetre de PadUI ; sans le style PadUI, c'est
+  -- celle du jeu (lignes de 26 px, autre geometrie) : on n'y touche pas.
+  e={pad=getUI(P..':padui_back'),haut=getUI(P),back=getUI(P..':back'),root=getUI(P..':back:back_root'),
+     col1=getUI(P..':back:col1'),col2=getUI(P..':back:col2'),briques=getUI(P..':bricks'),
+     lignes={}}
+  -- phrase_max_brick = 64 lignes (main_back0 a main_back63).
+  for i=0,63 do local l=getUI(P..':bricks:main_back'..i);if l then e.lignes[#e.lignes+1]=l end end
+  PadUIPhraseElements=e
+ end
+ if not e.pad or getDbProp('UI:PHRASE:BUILD:MAIN:0:SHEET')==0 then return end
+ local n=0
+ for _,l in ipairs(e.lignes) do if not l.active then break end;n=n+1 end
+ local haut=getDbProp('UI:PHRASE:BUILD:RESTRICT_COMBAT:ENABLED')~=0 and 142 or 74
+ local liste=n*28+6
+ -- Jamais plus haute que l'ecran : au-dela seulement, la barre du jeu
+ -- revient d'elle-meme (elle s'allume quand la liste depasse max_h).
+ local _,ecran=getWindowSize()
+ local vue=math.min(liste,math.max(202,(tonumber(ecran) or 1080)-60-haut-74))
+ phrasePoser(e.briques,'max_h',vue)
+ phrasePoser(e.back,'h',vue+36)
+ phrasePoser(e.root,'h',vue+36)
+ phrasePoser(e.col1,'h',vue-2)
+ phrasePoser(e.col2,'h',vue-2)
+ phrasePoser(e.haut,'h',math.max(352,haut+vue+74))
+end
+function PadUIPhraseAccrocher()
+ if PadUIPhraseAccroche then return end
+ local w=getUI(PHRASE)
+ if w and pcall(setOnDraw,w,'pcall(PadUIPhraseTaille)') then PadUIPhraseAccroche=true end
+end
+"""
+
+
+# Boussole etirable (23/11, demande de Naoloute, choix de Ludo) : le radar
+# s'agrandit avec la fenetre (voir compass.xml plus bas).
+BOUSSOLE_TAILLE_LUA = """-- Ajout (23/11) : la boussole s'etire a la souris. Le radar dessine ses
+-- points a sa propre taille (view_radar.cpp) : plus grand, les memes points
+-- s'ecartent et l'amas devient lisible. Le fond du radar, le radar, la fleche
+-- 3D et les boutons de zoom suivent la fenetre, a l'echelle k = plus petit
+-- rapport a la taille du jeu (182 x 158 : 156 de fond + 1 px de cadre
+-- no_bord en haut et en bas) ; les icones des coins suivent d'elles-memes.
+-- Seulement des elements connus par leur id (jamais de parcours de
+-- ui:interface). Accroche par S:tick (setOnDraw de la boussole). La
+-- boussole est une fenetre ouverte (en-tete header_opened) : le jeu
+-- n'etire pas une fenetre fermee ; l'icfg la referme, on la rouvre.
+local BOUSSOLE='ui:interface:compass'
+local function boussolePoser(e,k,v) if e and e[k]~=v then e[k]=v end end
+function PadUIBoussoleTaille()
+ local e=PadUIBoussoleElements
+ if not e then
+  local B=BOUSSOLE
+  local w=getUI(B)
+  if not w then return end
+  e={w=w,fond=getUI(B..':header_opened'),fleche=getUI(B..':arrow3d'),visuel=getUI(B..':visuel'),
+     disque=getUI(B..':visuel:back'),radar=getUI(B..':visuel:radar'),portee=getUI(B..':visuel:range'),
+     plus=getUI(B..':visuel:zoom_in'),moins=getUI(B..':visuel:zoom_out'),
+     bande=getUI(B..':padui_direction_back'),menu=getUI(B..':open_menu')}
+  PadUIBoussoleElements=e
+ end
+ -- Sans le style PadUI, c'est la boussole du jeu (son compass.xml : fermee,
+ -- sans header_opened, pas etirable) : on n'y touche pas. Ouverte, elle se
+ -- reduit a son cadre et le radar disparait (1.3.23, Yzatis) ; l'icfg garde
+ -- cet etat : on la referme.
+ if not e.fond then
+  if e.w.opened then e.w.opened=false end
+  return
+ end
+ -- Ouverte : le jeu n'etire pas une fenetre fermee, et l'icfg la referme.
+ if not e.w.opened then e.w.opened=true end
+ local W,H=e.w.w,e.w.h
+ local k=math.max(1,math.min(W/182,H/158))
+ local function r(v) return math.floor(v*k+0.5) end
+ boussolePoser(e.fond,'h',H-2)
+ boussolePoser(e.fleche,'w',r(142));boussolePoser(e.fleche,'h',r(142))
+ boussolePoser(e.visuel,'w',r(128));boussolePoser(e.visuel,'h',r(128));boussolePoser(e.visuel,'y',-r(8))
+ boussolePoser(e.disque,'w',r(128));boussolePoser(e.disque,'h',r(128))
+ boussolePoser(e.radar,'w',r(108));boussolePoser(e.radar,'h',r(108));boussolePoser(e.radar,'y',r(8))
+ boussolePoser(e.portee,'y',r(20))
+ -- Boutons de 18 px : leur centre suit (103,35) et (24,35) du disque de 128.
+ boussolePoser(e.plus,'x',r(103)-9);boussolePoser(e.plus,'y',r(35)-9)
+ boussolePoser(e.moins,'x',r(24)-9);boussolePoser(e.moins,'y',r(35)-9)
+ boussolePoser(e.bande,'w',W-2)
+ boussolePoser(e.menu,'w',W-2)
+end
+function PadUIBoussoleAccrocher()
+ if PadUIBoussoleAccroche then return end
+ local w=getUI(BOUSSOLE)
+ if w and pcall(setOnDraw,w,'pcall(PadUIBoussoleTaille)') then PadUIBoussoleAccroche=true end
 end
 """
 
@@ -2393,12 +2545,15 @@ def blocs_retours(origine, modules):
     # Reglages, page Fenetres : les fenetres des mods ajoutes depuis (barre
     # d'XP, Resists, Compass, Harvest Tracker, Menu de la Lune), window11 a
     # window15 sous window9 et window10 ; la partie Equipe descend de trois
-    # lignes (108 px) pour leur faire place.
+    # lignes (108 px) pour leur faire place. 27/11 (Ludo) : une ligne de plus,
+    # window17 et window18, les deux cases de Zig Rappel (rappel automatique,
+    # rangement a 85 m) : Equipe descend de quatre lignes (144 px), la page
+    # grandit d'autant (moteur.PAGE_FENETRES, 420 -> 456).
     ix = _texte_courant(origine, modules, "interaction.xml", ["base", "reglages"])
     debut = ix.index('<view type="text" id="self_text"')
     fin = ix.index('params_l="PadUISettings:sort(\'missing\')" />', debut) + len('params_l="PadUISettings:sort(\'missing\')" />')
     equipe = ix[debut:fin]
-    descendue = re.sub(r'( y=")(-\d+)(")', lambda m: f'{m.group(1)}{int(m.group(2)) - 108}{m.group(3)}', equipe)
+    descendue = re.sub(r'( y=")(-\d+)(")', lambda m: f'{m.group(1)}{int(m.group(2)) - 144}{m.group(3)}', equipe)
 
     def case(n, x, y):
         return (f'<view type="bitmap" id="window{n}_back" posref="TL TL" x="{x}" y="{y}" w="164" h="30" '
@@ -2414,7 +2569,15 @@ def blocs_retours(origine, modules):
     out.setdefault("reglages", {}).setdefault("interaction.xml", []).extend([
         _bloc(ix, equipe, descendue),
         _bloc(ix, dixieme, dixieme + case(11, 0, -204) + case(12, 171, -204) + case(13, 0, -240)
-              + case(14, 171, -240) + case(15, 0, -276) + case(16, 171, -276))])
+              + case(14, 171, -240) + case(15, 0, -276) + case(16, 171, -276)
+              + case(17, 0, -312) + case(18, 171, -312))])
+    # Ajout (28/11, Ludo) : une bulle sur chaque case de la page Fenetres,
+    # qui dit en une phrase ce qu'elle fait (window1 a window18).
+    apres = ix.replace(dixieme, out["reglages"]["interaction.xml"][-1]["nouveau"], 1)
+    for k, bulle in enumerate(BULLES_FENETRES, 1):
+        fin_case = f'params_l="PadUISettings:toggleWindow({k})" />'
+        out["reglages"]["interaction.xml"].append(
+            _bloc(apres, fin_case, f'params_l="PadUISettings:toggleWindow({k})" tooltip="{bulle}" />'))
     fenetres = _texte_courant(origine, modules, "padui_settings.lua", ["base", "reglages"])
     out["reglages"]["padui_settings.lua"] = [_bloc(fenetres,
         " {'lune_deplacer_main','LUNE_DEPLACER','deplacer','Déplacement'}\n}",
@@ -2425,7 +2588,10 @@ def blocs_retours(origine, modules):
         " {'compass_main','COMPASS','compass','Bandeau radar'},\n"
         " {'tracker_main','TRACKER','tracker','Suivi des récoltes'},\n"
         " {'lune_menu_main','LUNE_MENU','lunemenu','Menu de la Lune'},\n"
-        " {'beacon_main','BEACON','beacon','Balises'}\n}")]
+        " {'beacon_main','BEACON','beacon','Balises'},\n"
+        " -- Ajout : les deux reglages de Zig Rappel (zigrecall), pas des fenetres.\n"
+        " {'','ZIG_AUTO','zigauto','Zigs : rappel auto','zig:auto'},\n"
+        " {'','ZIG_AWAY','zigaway','Zigs rangés à 70 m','zig:on_away'}\n}")]
     # Ajout : Resistances (5e place : son mod) s'allume et s'eteint par sa
     # commande /resists, pas par sa fenetre : le mod l'ouvre et la ferme seul,
     # dix fois par seconde, selon la cible, et defaisait le clic. La case est
@@ -2438,13 +2604,26 @@ def blocs_retours(origine, modules):
               "-- par la commande du mod, cochee quand le mod est allume.\n"
               "function S:windowOn(spec,w)\n"
               " if spec[5]=='resists' then return Resists~=nil and Resists.enabled~=nil and Resists:enabled() end\n"
+              " -- Ajout : un reglage de Zig Rappel (zig:<reglage>), coche s'il est allume.\n"
+              " if spec[5] and spec[5]:sub(1,4)=='zig:' then\n"
+              "  local m=ModLoader and ModLoader.mods and ModLoader.mods.zigrecall\n"
+              "  return m~=nil and m:setting(spec[5]:sub(5))~=0\n"
+              " end\n"
               " return w~=nil and w.active==true\n"
               "end\n" + bascule +
+              " if spec[5] and spec[5]:sub(1,4)=='zig:' then\n"
+              "  local m=ModLoader and ModLoader.mods and ModLoader.mods.zigrecall\n"
+              "  if m then local k=spec[5]:sub(5);m:setSetting(k,m:setting(k)~=0 and 0 or 1) end\n"
+              "  S:refresh();return\n"
+              " end\n"
               " if spec[5] then\n"
               "  if ModLoader and ModLoader.command then pcall(ModLoader.command,ModLoader,spec[5],spec[5],'') end\n"
               "  S:refresh();return\n"
               " end\n"),
         _bloc(fenetres, coche, coche.replace("(w and w.active and '[x] '", "(S:windowOn(spec,w) and '[x] '", 1)),
+        # Ajout : pas de getUI pour une ligne sans fenetre (les reglages de Zig Rappel).
+        _bloc(fenetres, "  local w=getUI('ui:interface:'..spec[1])\n",
+              "  local w=spec[1]~='' and getUI('ui:interface:'..spec[1]) or nil\n"),
     ]
 
     # Transparence : les jauges (Personnage, Cible et sa cible, cartes
@@ -2570,7 +2749,7 @@ def blocs_retours(origine, modules):
         '\n      <ctrl type="button" id="lune_carte_monde" button_type="push_button" posref="TL TL" '
         'x="44" y="0" w="16" h="16" scale="true" tx_normal="w_back_map.tga" tx_pushed="w_back_map.tga" '
         'tx_over="W_button_16_over.tga" global_color="false" onclick_l="lua" '
-        'params_l="PadUILuneMonde()" tooltip="Revenir à la carte du monde" />'
+        'params_l="PadUILuneMonde()" tooltip="Revenir au continent (puis au monde)" />'
         '\n      <link expr="eq(@UI:SAVE:PADUI:MAP_BANDEAU,0)" target="lune_bandeau_cacher:active" />'
         '\n      <link expr="eq(@UI:SAVE:PADUI:MAP_BANDEAU,1)" '
         'target="lune_bandeau_montrer:active,lune_carte_moi:active,lune_carte_monde:active" />')))
@@ -2667,10 +2846,16 @@ def blocs_retours(origine, modules):
     # invisible quoi que dise le clic droit) : couleur fixe, comme les
     # jauges ; seule l'opacite de la fenetre compte.
     st = _texte_courant(origine, modules, "padui_style.lua", ["base"])
+    # (23/11) header_closed de la boussole devient header_opened (boussole
+    # etirable, plus bas) : le chemin suit.
     for chemin in ("compass:padui_direction_back", "compass:header_closed:padui_back"):
         ligne = f' {{"ui:interface:{chemin}","background","12 18 24",235}},\n'
         out["base"].setdefault("padui_style.lua", []).append(
-            _bloc(st, ligne, ligne.replace('"background","12 18 24",235', '"jauge","255 255 255",255')))
+            _bloc(st, ligne, ligne.replace('"background","12 18 24",235', '"jauge","255 255 255",255')
+                  .replace("compass:header_closed:", "compass:header_opened:")))
+    accent = ' {"ui:interface:compass:header_closed:padui_accent","accent",180},\n'
+    out["base"]["padui_style.lua"].append(
+        _bloc(st, accent, accent.replace("compass:header_closed:", "compass:header_opened:")))
     # Environs : la case Ciblage auto devient un bouton du jeu, son texte
     # dedans, avec l'aplat de la couleur d'en-tete quand il est actif (comme
     # Esquive et Parade).
@@ -2739,7 +2924,43 @@ def blocs_retours(origine, modules):
         _bloc(ph, 'max_h="204"', 'max_h="344"'),
         _bloc(ph, '134,202)" target="back:col1:h"', '274,342)" target="back:col1:h"'),
         _bloc(ph, '134,202)" target="back:col2:h"', '274,342)" target="back:col2:h"'),
+        # 23/11 : la fenetre n'avait pas grandi (sa hauteur est celle de
+        # header_opened, le style container_modal est resizer="false" : h="580"
+        # ne sert a rien) et la liaison du jeu remettait max_h a 136/204 : la
+        # derniere ligne de briques etait coupee. Les 140 px ici aussi.
+        _bloc(ph, '136,204)" target="bricks:max_h"', '276,344)" target="bricks:max_h"'),
+        _bloc(ph, '190,352)" target="header_opened:h"', '190,492)" target="header_opened:h"'),
     ]
+    reg = _texte_courant(origine, modules, "padui_settings.lua", ["base"])
+    out["base"]["padui_settings.lua"].extend([
+        _bloc(reg, "function S:tick()\n", PHRASE_TAILLE_LUA + "function S:tick()\n"),
+        _bloc(reg, " S:apply(retry)\n", " S:apply(retry)\n PadUIPhraseAccrocher()\n"),
+    ])
+    # Boussole etirable (23/11, demande de Naoloute) : resizer, bornes (au
+    # moins la taille du jeu : 182 x 158), et le disque du radar a l'echelle.
+    cp = _texte_courant(origine, modules, "compass.xml", ["base"])
+    # Le jeu n'etire pas une fenetre fermee (CCtrlResizer::handleEvent :
+    # isOpen) ; la boussole etait fermee (opened="false"), son fond dans
+    # header_closed : elle devient ouverte, son en-tete header_opened (il
+    # garde ses deux fonds, padui_style.lua suit). L'icfg la referme a la
+    # connexion (CInterfaceConfig::SCont::setTo : setOpen) : PadUIBoussoleTaille
+    # la rouvre.
+    out["base"].setdefault("compass.xml", []).extend([
+        _bloc(cp, 'type="compas" movable="true" w="182" h="150" active="false" openable="false" resizer="false"',
+              'type="compas" movable="true" w="182" h="158" active="false" openable="false" resizer="true" '
+              'pop_min_w="182" pop_min_h="158" pop_max_w="2000" pop_max_h="1600"'),
+        _bloc(cp, 'group_onclick_r="active_menu" opened="false" options="compass"',
+              'group_onclick_r="active_menu" opened="true" options="compass"'),
+        _bloc(cp, '<group id="header_closed" x="0" y="0" w="166" h="156" posref="TL TL">',
+              '<group id="header_opened" x="0" y="0" w="166" h="156" posref="TL TL">'),
+        _bloc(cp, '<view id="back" type="bitmap" texture="w_radar.tga" />',
+              '<view id="back" type="bitmap" texture="w_radar.tga" scale="true" w="128" h="128" />'),
+    ])
+    reg = _texte_courant(origine, modules, "padui_settings.lua", ["base"])
+    out["base"]["padui_settings.lua"].extend([
+        _bloc(reg, "function S:tick()\n", BOUSSOLE_TAILLE_LUA + "function S:tick()\n"),
+        _bloc(reg, " S:apply(retry)\n", " S:apply(retry)\n PadUIBoussoleAccrocher()\n"),
+    ])
     # Infobulles du jeu : du texte blanc sans fond, illisible sur un decor
     # charge (demande de Ludo du 26/10). Leur fond suit l'option du jeu
     # « Couleurs et transparence » (bulles d'aide : UI:SAVE:CONTEXT_HELP_*,
@@ -2890,11 +3111,139 @@ def blocs_retours(origine, modules):
               "function Q:start()\n pcall(PadUITpNiveauxBrancher)\n local window=getUI(ROOT)\n"),
         _bloc(it, actif, actif + tp_niveaux_lua()),
     ])
+    # Barre d'objets plus legere (18/11, mesure /perf : 30 ms par seconde,
+    # refresh jusqu'a 55 ms deux fois par seconde). Memes resultats, meme ordre :
+    # la taille du sac (une constante de l'interface) n'est plus relue a
+    # chaque comparaison, et la recherche ne compare que les cases du sac de
+    # la meme fiche (un seul passage par refresh) au lieu des 500 cases, trois
+    # fois de suite, pour chaque raccourci.
+    out["base"]["padui_items.lua"].extend(blocs_sac_rapide(_texte_courant(origine, modules, "padui_items.lua", ["base"])))
+    out["barre"].setdefault("padui_items.lua", []).extend(
+        blocs_barre_page(_texte_courant(origine, modules, "padui_items.lua", ["base", "barre"])))
+    out["base"].setdefault("padui_auras.lua", []).extend(
+        blocs_auras_cadence(_texte_courant(origine, modules, "padui_auras.lua", ["base"])))
     # La fenetre Defense du jeu, remise par PadUI le 25/10 (defense/LISEZMOI.txt).
     with open(os.path.join(ICI, "defense", "blocs.json"), encoding="utf-8") as f:
         for nom, bloc in json.load(f).items():
             out["base"].setdefault(nom, []).append(bloc)
     return out
+
+
+SAC_RAPIDE = "-- Ajout (18/11) : le sac range par fiche"
+
+
+def blocs_sac_rapide(it):
+    """Les blocs de la barre d'objets plus legere (voir blocs_retours)."""
+    return [
+        _bloc(it, 'function Q:bagSize()\n return math.max(1, math.min(1000, tonumber(getDefine("max_bag_invslot")) or 500))\nend\n',
+              SAC_RAPIDE + ' : la taille du sac est une constante de\n'
+              '-- l\'interface ; retenue des que le jeu la donne (avant, 5 000 lectures par seconde).\n'
+              'function Q:bagSize()\n if Q.tailleSac then return Q.tailleSac end\n'
+              ' local n=tonumber(getDefine("max_bag_invslot"))\n'
+              ' local taille=math.max(1, math.min(1000, n or 500))\n'
+              ' if n then Q.tailleSac=taille end\n return taille\nend\n'
+              '-- Les cases du sac de chaque fiche, dans l\'ordre du sac, lues une fois par\n'
+              '-- refresh (cache) : une case ne peut convenir que si sa fiche est la bonne.\n'
+              '-- Les chemins sont faits une seule fois (500 textes de moins a chaque\n'
+              '-- passage pour le ramasse-miettes de Lua) ; lecture comme db(chemin,cache).\n'
+              'local CHEMINS_SAC={}\n'
+              '-- Le rangement est garde d\'un refresh a l\'autre : refait quand une case\n'
+              '-- du sac change de fiche (abonnement aux cases SHEET, par paquets de 50),\n'
+              '-- au plus tard toutes les 5 s. Sans abonnement (erreur), a chaque refresh.\n'
+              '-- Remis a zero a chaque chargement du fichier (rechargement de l\'interface).\n'
+              'Q.parFiche,Q.sacEcoute,Q.sacChange,Q.sacLu=nil,nil,nil,nil\n'
+              'function Q:ecouterSac()\n'
+              ' if Q.sacEcoute~=nil then return end\n'
+              ' local window=getUI(ROOT)\n'
+              ' if not window or type(addOnDbChange)~="function" then return end\n'
+              ' local taille=Q:bagSize()\n'
+              ' Q.sacEcoute=true\n'
+              ' for debut=0,taille-1,50 do\n'
+              '  local liste={}\n'
+              '  for index=debut,math.min(debut+49,taille-1) do liste[#liste+1]="@"..BAG..index..":SHEET" end\n'
+              '  if not pcall(addOnDbChange,window,table.concat(liste,","),"PadUIQuickbar.sacChange=true") then\n'
+              '   Q.sacEcoute=false\n  end\n end\n'
+              'end\n'
+              'function Q:bagIndex(cache)\n if cache.parFiche then return cache.parFiche end\n'
+              ' local maintenant=nltime.getLocalTime()\n'
+              ' if Q.parFiche and Q.sacEcoute==true and not Q.sacChange and Q.sacLu\n'
+              '  and maintenant>=Q.sacLu and maintenant-Q.sacLu<5000 then\n'
+              '  cache.parFiche=Q.parFiche\n  return Q.parFiche\n end\n'
+              ' Q:ecouterSac()\n'
+              ' Q.sacChange=false\n'
+              ' local parFiche={}\n'
+              ' for index=0,Q:bagSize()-1 do\n'
+              '  local chemin=CHEMINS_SAC[index]\n'
+              '  if not chemin then chemin=BAG..index..":SHEET";CHEMINS_SAC[index]=chemin end\n'
+              '  local fiche=cache[chemin]\n'
+              '  if fiche==nil then fiche=tonumber(getDbProp(chemin)) or 0;cache[chemin]=fiche end\n'
+              '  if fiche~=0 then\n'
+              '   local liste=parFiche[fiche]\n'
+              '   if not liste then liste={};parFiche[fiche]=liste end\n'
+              '   liste[#liste+1]=index\n  end\n end\n'
+              ' Q.parFiche,Q.sacLu=parFiche,maintenant\n'
+              ' cache.parFiche=parFiche\n return parFiche\nend\n'),
+        _bloc(it, 'function Q:find(ref,cache)\n if ref.SHEET == 0 then return nil end\n'
+                  ' if Q:matches(ref, ref.index,nil,cache) then return ref.index end\n'
+                  ' for index = 0, Q:bagSize()-1 do if Q:matches(ref,index,nil,cache) then return index end end\n',
+              'function Q:find(ref,cache)\n if ref.SHEET == 0 then return nil end\n'
+              ' cache=cache or {}\n'
+              ' if Q:matches(ref, ref.index,nil,cache) then return ref.index end\n'
+              ' ' + SAC_RAPIDE + ' : seulement les cases de la meme fiche.\n'
+              ' local cases=Q:bagIndex(cache)[ref.SHEET] or {}\n'
+              ' for _,index in ipairs(cases) do if Q:matches(ref,index,nil,cache) then return index end end\n'),
+        _bloc(it, ' for index=0,Q:bagSize()-1 do\n  if Q:matches(ref,index,true,cache) then return index end\n end\n'
+                  ' -- Ajout : la meme arme, sa charge de seve (ENCHANT) ayant change.\n'
+                  ' for index=0,Q:bagSize()-1 do\n  if Q:matches(ref,index,true,cache,true) then return index end\n end\n',
+              ' ' + SAC_RAPIDE + ' : NAMEID, puis ENCHANT ignores, memes cases.\n'
+              ' for _,index in ipairs(cases) do\n  if Q:matches(ref,index,true,cache) then return index end\n end\n'
+              ' -- Ajout : la meme arme, sa charge de seve (ENCHANT) ayant change.\n'
+              ' for _,index in ipairs(cases) do\n  if Q:matches(ref,index,true,cache,true) then return index end\n end\n'),
+        _bloc(it, ' local best,bestQ,gap=nil,nil,nil\n for index=0,Q:bagSize()-1 do\n',
+              ' local best,bestQ,gap=nil,nil,nil\n'
+              ' ' + SAC_RAPIDE + ' : seulement les cases de la meme fiche.\n'
+              ' cache=cache or {}\n'
+              ' for _,index in ipairs(Q:bagIndex(cache)[ref.SHEET] or {}) do\n'),
+    ]
+
+
+BARRE_PAGE = "-- Ajout (18/11) : seules les 8 cases de la barre affichee"
+AURAS_CADENCE = "-- Ajout (18/11) : 20 fois par seconde au plus"
+
+
+def blocs_barre_page(it):
+    """La barre d'objets ne refait que les cases de la barre affichee (/perf du
+    18/11) : les autres sont cachees par Q:layout au debut du meme refresh,
+    refaites quand on tourne la page (Q:turn force un refresh), et un clic
+    retrouve son objet lui-meme (Q:liveControl)."""
+    return [
+        _bloc(it, " for slot=1,Q.count do\n  local ref=Q:reference(slot)\n  local index=Q:find(ref,bagReadCache)\n",
+              " for slot=1,Q.count do\n  " + BARRE_PAGE + " sont refaites ; les\n"
+              "  -- autres, cachees par Q:layout, le sont quand on tourne la page.\n"
+              "  if Q:onPage(slot) then\n"
+              "  local ref=Q:reference(slot)\n  local index=Q:find(ref,bagReadCache)\n"),
+        _bloc(it, "  if missing then missing.active=ref.SHEET~=0 and index==nil and Q:onPage(slot) end\n end\nend\n",
+              "  if missing then missing.active=ref.SHEET~=0 and index==nil and Q:onPage(slot) end\n"
+              "  end " + BARRE_PAGE + "\n end\nend\n"),
+    ]
+
+
+def blocs_auras_cadence(it):
+    """Les effets actifs 20 fois par seconde au plus au lieu de chaque image
+    (/perf du 18/11 : 15 ms par seconde) ; les secondes affichees sont des
+    nombres entiers. Pas de passe-droit : settingsDirty reste vrai des qu'un
+    effet nouveau est vu, tant que la page des reglages n'est pas ouverte (il
+    aurait coupe la cadence presque tout le temps) ; un appel direct attend
+    donc 50 ms au plus, l'appel de l'image suivante fait le travail."""
+    return [
+        _bloc(it, "function A:update()\n if not game or not game.InGameDbInitialized then return end\n",
+              "function A:update()\n if not game or not game.InGameDbInitialized then return end\n"
+              " " + AURAS_CADENCE + " (avant, a chaque image : 15 ms par\n"
+              " -- seconde) ; les secondes affichees sont des nombres entiers.\n"
+              " local cadence=nltime.getLocalTime()\n"
+              " if A.cadence and cadence>=A.cadence and cadence-A.cadence<50 then return end\n"
+              " A.cadence=cadence\n"),
+    ]
 
 
 def blocs_lune(origine, modules):
@@ -3073,7 +3422,7 @@ def main() -> int:
     couleurs, tailles = curseurs(os.path.join(PAQUET, "curseurs"))
     n_gis, n_cat = donnees(os.path.join(PAQUET, "donnees"))
     liste = cartes_du_site()
-    modules["cartes"]["telecharger"] = {"adresse": URL_CARTES, "fichiers": liste}
+    modules["cartes"]["telecharger"] = {"adresse": URL_CARTES, "fichiers": liste, "anciens": CARTES_PNG}
     print(f"cartes du site : {len(liste)} fichiers, {sum(c['taille'] for c in liste) / 1e6:.0f} Mo")
     with open(os.path.join(PAQUET, "modules.json"), "w", encoding="utf-8") as f:
         # La version de l'installateur : celle de la derniere publication

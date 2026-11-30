@@ -927,7 +927,14 @@ function T:step(force)
   -- Native resize/clamping is not a user drag. Preserve the saved top offsets.
   T:cancelPointer();T.layoutKey=nil
  elseif T.lastMode==mode then T:trackMovement(mode) end
- if force or T.lastTick~=tick then
+ -- Ajout (18/11) : la partie lourde 20 fois par seconde au plus (avant, a
+ -- chaque image : 17 ms par seconde) ; le serveur n'envoie les membres que
+ -- 10 fois par seconde. Le suivi de la souris et la place des cartes restent
+ -- a chaque image (trackMovement plus haut, arrange dans le elseif).
+ local lourd=nowMs()
+ local attendre=not force and T.lastTick~=nil and T.lourdA~=nil and lourd~=nil and lourd>=T.lourdA and lourd-T.lourdA<50
+ if (force or T.lastTick~=tick) and not attendre then
+  T.lourdA=lourd
   T.lastTick=tick;T.stats.polls=T.stats.polls+1
   local members,rosterKey,sortKey=T:collect(ownName)
   sortKey=mode..':'..T:sortMode()..':'..sortKey

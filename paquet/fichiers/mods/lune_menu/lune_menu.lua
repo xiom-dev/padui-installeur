@@ -24,7 +24,7 @@ local HAUT = 8                  -- marge sous l'en-tete
 local NOMS = { ["lune_deplacer/move/"] = "Déplacement multiple", ["lune_forage/lune/"] = "Forage de la Lune",
 	["lune_craft/craft/"] = "Artisanat de la Lune", ["lune_craft/craft/pins"] = "Recettes épinglées",
 	["xpbar/xpbar/"] = "Barre d'expérience", ["beacon/beacon/"] = "Balises", ["players/players/"] = "Joueurs ici",
-	["market/market/"] = "Marché" }
+	["market/market/"] = "Marché", ["lune_usure/usure/"] = "Usure de l'équipement" }
 -- Les reglages de PadUI ne sont pas un mod du Mod Loader : leur ligne est
 -- ajoutee a la main, en bas de la liste.
 local REGLAGES = { id = "padui", window = "padui_settings", icon = "tb_action_config.tga", nom = "Réglages PadUI" }
@@ -329,6 +329,7 @@ local AIDES = {
 	sheet = "Cherche la fiche derrière un nom (objet, créature ou lieu), ou l'état de l'index sans rien d'autre",
 	tracker = "Ouvre ou ferme la fenêtre Suivi des récoltes ; gauges ouvre la fenêtre des jauges ; weather affiche la météo ; alerts règle les alertes de changement de saison",
 	winmemory = "Garde la fenêtre Missions ouverte ou fermée comme tu l'as laissée (on ou off) ; debug affiche ce qui est retenu",
+	zigs = "Montre tes trois Zigs et si le rappel automatique est actif ; in les range tous dans le sac, out les fait sortir ; auto on|off range tout seul (quand tu quittes, utilises un pacte ou la page d'un téléporteur, changes de région, entres dans ton appartement ou le hall de guilde) ; when <quit|teleport|portal|room|guild|away> on|off règle chacun de ces cas (away, coupé de base : range un Zig dès qu'il est à plus de 85 m)",
 	xpbar = "Montre ou cache la barre d'expérience ; un nom ou un code de compétence épingle cette compétence, auto suit la dernière qui a gagné de l'expérience ; debug affiche ce qui est lu",
 }
 

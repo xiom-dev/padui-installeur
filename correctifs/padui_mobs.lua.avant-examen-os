@@ -119,7 +119,91 @@ function M:allowsReference(reference)
  if filter==2 then return reference.kind=='boss' end
   return reference.kind=='named' or reference.kind=='boss'
 end
+-- Ajout (17/11/2026) : les Ossements (restes d'un roi) dans la liste, pour
+-- les trouver et les examiner (clic droit, "J'ai besoin de quelques
+-- informations") : PadUI recopie l'examen dans le journal
+-- (padui_mobmap.lua). Jamais vises par le Ciblage auto.
+function M.nomTraduit(nom)
+ nom=tostring(nom or '')
+ if nom:sub(1,1)~='[' then return nom end
+ local ok,langue=pcall(getClientCfgVar,'LanguageCode')
+ langue=ok and string.sub(string.lower(tostring(langue)),1,2) or 'en'
+ local defaut
+ for code,texte in nom:gmatch('%[(%a%a)%]([^%[]*)') do
+  if code==langue then return texte end
+  if code=='wk' then defaut=texte end
+ end
+ return defaut or nom
+end
+local OSSEMENTS={ossements=true,bones=true,knochen=true,huesos=true}
+M.NOM_OSSEMENTS='[wk]Bones[de]Knochen[fr]Ossements[es]Huesos'
+function M.estOssements(nom) return OSSEMENTS[string.lower(tostring(nom or ''))]==true end
+-- Les tas d'Ossements : sans plaque de nom et sans fiche pour Lua (P4 = 0,
+-- constate le 17/11/2026 avec /entites) ; seul leur identifiant de nom (P6)
+-- les distingue. Il est appris la premiere fois qu'un tas est cible et
+-- garde dans save/padui_ossements.txt ; s'il change (serveur redemarre),
+-- il suffit de recibler un tas.
+local FICHIER_OS='save/padui_ossements.txt'
+function M.idOssements(id)
+ id=tonumber(id) or 0
+ if id==0 then return false end
+ if M.idOs==nil then
+  M.idOs=false
+  local f=io.open(FICHIER_OS,'r')
+  if f then M.idOs=tonumber(f:read('*l') or '') or false;f:close() end
+ end
+ return id==M.idOs
+end
+function M.retenirIdOs(id)
+ id=tonumber(id) or 0
+ if id==0 or id==M.idOs then return end
+ M.idOs=id
+ local f=io.open(FICHIER_OS,'w')
+ if f then f:write(tostring(id)..'\n');f:close() end
+end
+-- Correctif : un tas a plus de OS_LOIN m du joueur (position du slot restee
+-- apres une teleportation) ; faux si une position manque.
+M.OS_LOIN=200
+function M.osLoin(base)
+ local ok,px,py=pcall(getPlayerPos)
+ if not ok or type(px)~='number' or type(py)~='number' then return false end
+ local x=(tonumber(getDbProp(base..'P0')) or 0)/1000
+ local y=(tonumber(getDbProp(base..'P1')) or 0)/1000
+ if x==0 and y==0 then return false end
+ return (x-px)*(x-px)+(y-py)*(y-py)>M.OS_LOIN*M.OS_LOIN
+end
+-- Une seule fois : chaque fonction d'origine est gardee et appelee.
+function M:brancherOssements()
+ if M.ossementsBranches then return end
+ M.ossementsBranches=true
+ for _,nomFonction in ipairs({'referenceListe','reference'}) do
+  local avant=M[nomFonction]
+  if avant then
+   M[nomFonction]=function(self,name,...)
+    if M.estOssements(name) then return {kind='named',ossements=true} end
+    return avant(self,name,...)
+   end
+  end
+ end
+ local ciblable=M.listeCiblable
+ if ciblable then
+  M.listeCiblable=function(self)
+   local l={}
+   for _,e in ipairs(ciblable(self)) do
+    if not M.estOssements(e.name) then l[#l+1]=e end
+   end
+   return l
+  end
+ end
+end
+-- Ajout (18/11) : allege : les chemins des 254 places, faits une fois.
+local CHEMINS_E,PLAQUES_E={},{}
+for slot=1,254 do
+ CHEMINS_E[slot]='SERVER:Entities:E'..slot..':'
+ PLAQUES_E[slot]='ui:interface:in_scene_entity_info_'..slot..':right:info0'
+end
 function M:scan()
+ M:brancherOssements()
  M:loadCache()
  local groups,total={},0
  M.sheetCache=M.sheetCache or {};M.learned={}
@@ -155,18 +239,31 @@ function M:scan()
   end
  end
  M:retenirPatrouille(selected,targetName)
+ -- Ajout (18/11) : allege : les plaques deja lues par retenirPatrouille.
+ local plaques=M.plaquesLues;M.plaquesLues=nil
  for slot=1,254 do
-  local base='SERVER:Entities:E'..slot..':'
-  local nameId=db(base..'P6')
-  local plate=getUI('ui:interface:in_scene_entity_info_'..slot..':right:info0')
+  local base=CHEMINS_E[slot]
+  local plate
+  if plaques then plate=plaques[slot] or nil else plate=getUI(PLAQUES_E[slot]) end
   local plateName=plate and clean(plate.hardtext) or ''
   -- Scene names are authoritative; P6 may describe a different server string after re-entry.
   local name=plateName
   if slot==selected and targetName~='' then name=targetName end
+  name=M.nomTraduit(name) -- Ajout : nom en plusieurs langues (Ossements)
+  -- Ajout : les Ossements n'ont ni plaque de nom ni fiche (P4 = 0) ; leur
+  -- identifiant de nom (P6), appris en ciblant un tas, les reconnait.
+  -- Correctif : seulement une entite presente (cadre de plaque, vide pour un
+  -- tas) ; un tas a plus de 200 m est le reste d'une entite partie
+  -- (teleportation) : le serveur n'envoie rien aussi loin.
+  if slot==selected and M.estOssements(name) and plate then M.retenirIdOs(db(base..'P6')) end
+  if name=='' and plate and M.idOssements(db(base..'P6')) then name=M.nomTraduit(M.NOM_OSSEMENTS) end
+  if M.estOssements(name) and M.osLoin(base) then name='' end
+  if name~='' then -- Ajout (18/11) : allege : une place sans nom n'est jamais retenue
+  local nameId=db(base..'P6')
   -- Filter the displayed name before grouping/counting; unresolved #ID placeholders are omitted.
   local reference=M:referenceListe(name,slot==selected and targetSheet or nil)
   if name~='' and name:sub(1,1)~='#' and not name:find('_',1,true) and M:allowsReference(reference)
-   and (not rangPatrouille(name) or (M.patrouilleSlots or {})[slot]) then
+   and (not rangPatrouille(name) or (M.patrouilleSlots or {})[slot] or M:kirostaProche(slot)) then
    local rawSheet=db(base..'P4')
    local key='name:'..name..':'..tostring(rawSheet)
    local entry=groups[key]
@@ -176,11 +273,19 @@ function M:scan()
    end
    entry.count=entry.count+1;total=total+1
    entry.slots[#entry.slots+1]=slot
+   -- Ajout : le niveau vu au clic (cible), retenu pour cette entite tant
+   -- qu'elle garde ce nom ; seul niveau annonce (M:announce).
+   M.clics=M.clics or {}
+   if slot==selected and targetLevel and targetLevel>0 then M.clics[slot]={name=name,level=targetLevel} end
+   local clic=M.clics[slot]
+   if clic and clic.name~=name then M.clics[slot]=nil;clic=nil end
+   if clic then entry.niveauClic=clic.level end
    if slot==selected and targetSheet~='' then
     M.learned[key]={sheet=targetSheet,level=targetLevel and targetLevel>=0 and targetLevel or nil,force=targetStars and targetStars>0 and targetStars or nil}
 
    end
   end
+  end -- Ajout (18/11) : allege
  end
  local rows={}
  for key,entry in pairs(groups) do
@@ -324,6 +429,25 @@ function M:render()
   end
  end
  M:layout()
+ M:largeurNoms()
+end
+-- Ajout : la fenetre ne se reduit jamais en dessous du nom le plus long
+-- affiche (le nom commence a 60 px, la fleche de distance a 154 px plus
+-- l'elargissement) ; elle s'elargit seule si un nom plus long apparait.
+function M:largeurNoms()
+ if db('UI:SAVE:PADUI:MOBS:COMPACT')==1 then return end
+ local root=getUI(ROOT);if not root then return end
+ local plus=0
+ for i=0,SIZE-1 do
+  local row=getUI(ROOT..':content:row'..i)
+  if row and row.active then
+   local nom=getUI(ROOT..':content:row'..i..':name')
+   if nom and nom.w>plus then plus=nom.w end
+  end
+ end
+ local mini=math.max(400,math.min(900,400+plus+4-90))
+ if root.pop_min_w~=mini then root.pop_min_w=mini end
+ if root.w<mini then root.w=mini;M.fitHeight=nil;M:fit(true) end
 end
 function M:layout()
  local compact=db('UI:SAVE:PADUI:MOBS:COMPACT')==1
@@ -407,7 +531,11 @@ function M:fit(quiet)
   local p='content:row'..i
   put(p,'w',382+extra);put(p..':back','w',382+extra);put(p..':tip','w',382+extra)
   put(p..':count','x',226+extra);put(p..':arrow','x',154+extra);put(p..':dist','x',170+extra);put(p..':level','x',274+extra);put(p..':force','x',334+extra)
+  -- Ajout : le nom n'est jamais coupe ; c'est la fenetre qui s'elargit
+  -- (M:largeurNoms). line_maxw ne se change que par setLineMaxW.
+  local nm=getUI(ROOT..':'..p..':name');if nm and not M.nomsEntiers then nm:setLineMaxW(2000) end
  end
+ M.nomsEntiers=true
  SIZE=size;M.fitHeight=fitKey
  root:invalidateCoords();content:invalidateCoords()
  if not quiet then M:render() end
@@ -457,6 +585,55 @@ function M:notifyBosses()
  if tonumber(getDbProp('UI:SAVE:PADUI:BOSS_ALERT_OFF'))==1 then return end
  if popup and window then popup.hardtext=message;window.active=true;M.alertUntil=now+10000 end
 end
+-- Correctif (18/11/2026, Ludo : « Environs ne garde pas sa position et sa
+-- taille a chaque reconnexion »). Le jeu retenait la fenetre dans chacun de
+-- ses 6 bureaux (interface_<perso>.icfg) et reposait a l'arrivee une vieille
+-- copie (bureau 0 : 1015,183 en 441 x 183 ; bureaux 1 a 5 : 760,736 en
+-- 441 x 392). Comme le Menu de la Lune le 14/11 : le jeu ne la retient plus
+-- (savable="false") ; PadUI retient sa place, sa taille et son ouverture
+-- (UI:SAVE:PADUI:MOBS:PLACE, LARGEUR, HAUTEUR, OUVERTE ; 0 = jamais retenu)
+-- et les remet une fois, 2 s apres l'arrivee. x et y dans un seul nombre,
+-- 15 bits chacun, comme le Menu de la Lune.
+local PLACE_DECALAGE,PLACE_PAS=16384,32768
+local function placeBorne(v) return math.max(1-PLACE_DECALAGE,math.min(PLACE_DECALAGE-1,math.floor(v+0.5))) end
+local function placeEmballer(x,y) return (placeBorne(x)+PLACE_DECALAGE)*PLACE_PAS+placeBorne(y)+PLACE_DECALAGE end
+local function placeDeballer(v) return v//PLACE_PAS-PLACE_DECALAGE,v%PLACE_PAS-PLACE_DECALAGE end
+local PLACE='UI:SAVE:PADUI:MOBS:'
+function M:memoirePlace(root,now)
+ if not M.placeRemise then
+  M.placeArrivee=M.placeArrivee or now
+  if now-M.placeArrivee<2000 then return end
+  M.placeRemise=now
+  local p,w,h,o=db(PLACE..'PLACE'),db(PLACE..'LARGEUR'),db(PLACE..'HAUTEUR'),db(PLACE..'OUVERTE')
+  pcall(function()
+   local x,y
+   if p>0 then x,y=placeDeballer(p) end
+   -- Plus haute que son bord haut, le jeu la remonterait : la place gagne
+   -- (meme regle que le Menu de la Lune).
+   if h>0 and y and y>0 and h>y then h=math.max(183,math.floor(y)) end
+   if w>0 then root.w=w end
+   if h>0 then root.h=h;M.layoutCompact=nil end
+   if x then root.x,root.y=x,y end
+   M.fitHeight=nil
+   root:invalidateCoords()
+   if o==2 and not root.active then root.active=true elseif o==1 and root.active then root.active=false end
+  end)
+  return
+ end
+ if now-M.placeRemise<1000 then return end
+ if M.placeVu and now>=M.placeVu and now-M.placeVu<500 then return end
+ M.placeVu=now
+ local o=root.active and 2 or 1
+ if db(PLACE..'OUVERTE')~=o then setDbProp(PLACE..'OUVERTE',o) end
+ if not root.active then return end
+ local p=placeEmballer(root.x,root.y)
+ if db(PLACE..'PLACE')~=p then setDbProp(PLACE..'PLACE',p) end
+ local w=math.floor(root.w)
+ if db(PLACE..'LARGEUR')~=w then setDbProp(PLACE..'LARGEUR',w) end
+ -- Repliee (mode compact), sa hauteur est celle d'avant le repli.
+ local h=db(PLACE..'COMPACT')==1 and math.floor(M.fullHeight or 0) or math.floor(root.h)
+ if h>0 and db(PLACE..'HAUTEUR')~=h then setDbProp(PLACE..'HAUTEUR',h) end
+end
 -- Ajout : releve des rois (11/11) : un roi qui apparait dans Environs est
 -- note une fois (PadUIMobMap:releve, sorte 1), de nouveau apres 2 min
 -- sans l'avoir vu.
@@ -486,6 +663,7 @@ function M:tick(force)
   M.alertUntil=nil
  end
  local root=getUI(ROOT)
+ if root then pcall(M.memoirePlace,M,root,now) end -- Correctif : memoire de la place
  if not root or not root.active then return end
  if not force and M.lastTick and now>=M.lastTick and now-M.lastTick<1000 then return end
  M.lastTick=now
@@ -534,6 +712,23 @@ end
 -- plus aucun de ses membres n'est en vue) ; ses restants gardent alors leurs
 -- lignes (un membre tue). Les Kirostas d'un groupe jamais vu au complet ne
 -- sont ni affiches ni cibles par le ciblage auto (M.patrouilleAffichee).
+-- Correctif (18/11, Ludo : « la patrouille m'a trouve et elle n'est pas
+-- detectee ») : le tueur et l'epouvantable de la patrouille l'attaquaient
+-- sans leur Grand a 30 m (journal 08:17, coups de 1324 et 1214). Un
+-- Kirosta a moins de KIROSTA_PROCHE m du joueur est toujours affiche :
+-- patrouille ou meute ordinaire, il est sur lui. La cible d'une entite
+-- (P7) ne le dit pas : 0 aussi pour les creatures sans cible (/entites
+-- du 18/11 08:37).
+M.KIROSTA_PROCHE=40
+function M:kirostaProche(slot)
+ local ok,px,py=pcall(getPlayerPos)
+ if not ok or type(px)~='number' or type(py)~='number' then return false end
+ local base='SERVER:Entities:E'..slot..':'
+ local x=(tonumber(getDbProp(base..'P0')) or 0)/1000
+ local y=(tonumber(getDbProp(base..'P1')) or 0)/1000
+ if x==0 and y==0 then return false end
+ return (x-px)*(x-px)+(y-py)*(y-py)<=M.KIROSTA_PROCHE*M.KIROSTA_PROCHE
+end
 function M:patrouilles(rows)
  local groupes,ordre={},{}
  for _,e in ipairs(rows) do
@@ -595,7 +790,7 @@ function M:patrouilles(rows)
    local reste={}
    for _,s in ipairs(e.slots or {}) do
     local g=(M.patrouilleGroupe or {})[s] or 0
-    if not pris[s] and M.patrouillesVues[g] then reste[#reste+1]=s end
+    if not pris[s] and (M.patrouillesVues[g] or M:kirostaProche(s)) then reste[#reste+1]=s end
    end
    if #reste>0 then
     local c={}
@@ -625,8 +820,10 @@ end
 -- numero d'entite dans M.patrouilleGroupe (une ligne par patrouille).
 function M:retenirPatrouille(selected,targetName)
  local presents,grands,gardes,groupe={},{},{},{}
+ local plaques={} -- Ajout (18/11) : allege : gardees pour M:scan
  for slot=1,254 do
-  local plate=getUI('ui:interface:in_scene_entity_info_'..slot..':right:info0')
+  local plate=getUI(PLAQUES_E[slot])
+  plaques[slot]=plate or false
   local name=plate and clean(plate.hardtext) or ''
   if slot==selected and targetName~='' then name=targetName end
   local r=rangPatrouille(name)
@@ -650,6 +847,7 @@ function M:retenirPatrouille(selected,targetName)
    end
   end
  end
+ M.plaquesLues=plaques
  M.patrouilleSlots=gardes;M.patrouilleGroupe=groupe
 end
 -- Ajout : Environs ne garde que les rois (feuille en 7) et les nommes (en 5)
@@ -952,6 +1150,9 @@ function M:announce(index,mode)
  local quoi=entry.kind=='boss' and 'roi ' or (entry.kind=='named' and 'nommé ' or '')
  local parts=entry.patrouille and {'patrouille de Kirosta'}
   or {quoi..entry.name,'niv '..(entry.level and tostring(entry.level) or '?')}
+ -- Modifie : le niveau seulement si le roi a ete cible (clic) ; celui du
+ -- catalogue est un seul par nom, faux pour les autres fiches du meme roi.
+ if not entry.patrouille then parts[2]=entry.niveauClic and ('niv '..entry.niveauClic) or nil end
  for _,lieu in ipairs(M:where()) do parts[#parts+1]=lieu end
  local message=table.concat(parts,', '):gsub('|','/')
  -- Ajout : l'epee de chaque cote d'un roi ou d'un nomme.
