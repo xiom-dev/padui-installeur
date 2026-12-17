@@ -1,5 +1,5 @@
 {
- "version": "1.3.32-lune",
+ "version": "1.3.33-lune",
  "modules": [
   {
    "id": "base",
@@ -2802,6 +2802,11 @@
   ]
  },
  "nouveautes": [
+  {
+   "version": "1.3.33",
+   "date": "17/12/2026",
+   "texte": "Installateur : Ryzom installé par Steam est maintenant proposé même quand un profil Ryzom existe aussi dans AppData, et il est trouvé dans toutes les bibliothèques Steam, y compris sur un autre disque."
+  },
   {
    "version": "1.3.32",
    "date": "30/11/2026",

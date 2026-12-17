@@ -1756,5 +1756,127 @@ class TestMoteur(unittest.TestCase):
                 f.write(moteur.MAPHOOK_REDRAW_NEUF)
             self.assertTrue(moteur.mod_atys_a_jour(tmp, "mappins"))
 
+
+class TestProfils(unittest.TestCase):
+    """Les dossiers de jeu proposes sous Windows (cas de Naoloute, 13/11) :
+    un profil AppData (Ryztart) ne doit pas cacher l'installation Steam."""
+
+    def _windows(self, tmp):
+        from unittest import mock
+        env = {"APPDATA": os.path.join(tmp, "Roaming"), "LOCALAPPDATA": os.path.join(tmp, "Local"),
+               "ProgramFiles(x86)": os.path.join(tmp, "PF86"), "ProgramFiles": os.path.join(tmp, "PF")}
+        return mock.patch.object(moteur.sys, "platform", "win32"), mock.patch.dict(os.environ, env)
+
+    def _profil_appdata(self, tmp):
+        profil = os.path.join(tmp, "Roaming", "Ryzom", "0")
+        os.makedirs(os.path.join(profil, "save"))
+        open(os.path.join(profil, "client.cfg"), "w").close()
+        return profil
+
+    def _steam(self, tmp):
+        steam = os.path.join(tmp, "PF86", "Steam", "steamapps", "common", "Ryzom")
+        os.makedirs(os.path.join(steam, "user"))
+        open(os.path.join(steam, "client_default.cfg"), "w").close()
+        return steam
+
+    def test_appdata_et_steam(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profil, steam = self._profil_appdata(tmp), self._steam(tmp)
+            plateforme, env = self._windows(tmp)
+            with plateforme, env:
+                dossiers = [d for _l, d in moteur.profils()]
+                libelles = [l for l, _d in moteur.profils()]
+            self.assertEqual(dossiers, [profil, steam])
+            self.assertTrue(libelles[1].startswith("Ryzom (Steam) — "))
+
+    def test_steam_seul(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = self._steam(tmp)
+            plateforme, env = self._windows(tmp)
+            with plateforme, env:
+                self.assertEqual([d for _l, d in moteur.profils()], [steam])
+
+    def test_appdata_seul(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profil = self._profil_appdata(tmp)
+            plateforme, env = self._windows(tmp)
+            with plateforme, env:
+                self.assertEqual([d for _l, d in moteur.profils()], [profil])
+
+    def test_racine_appdata_avec_user_ignoree(self):
+        # Un dossier user a la racine AppData\Ryzom, a cote des profils, n'est
+        # pas une installation Steam : seul le profil est propose.
+        with tempfile.TemporaryDirectory() as tmp:
+            profil = self._profil_appdata(tmp)
+            os.makedirs(os.path.join(tmp, "Roaming", "Ryzom", "user"))
+            plateforme, env = self._windows(tmp)
+            with plateforme, env:
+                self.assertEqual([d for _l, d in moteur.profils()], [profil])
+
+    @staticmethod
+    def _bibliotheque(tmp, *chemins):
+        """Un Steam dans tmp/PF86/Steam dont libraryfolders.vdf liste chemins."""
+        steam = os.path.join(tmp, "PF86", "Steam")
+        os.makedirs(os.path.join(steam, "steamapps"))
+        lignes = "".join(f'\t"{i + 1}"\n\t{{\n\t\t"path"\t\t"{c}"\n\t\t"label"\t\t""\n\t}}\n'
+                         for i, c in enumerate(chemins))
+        with open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), "w", encoding="utf-8") as f:
+            f.write(f'"libraryfolders"\n{{\n\t"0"\n\t{{\n\t\t"path"\t\t"{steam}"\n\t}}\n{lignes}}}\n')
+        return steam
+
+    @staticmethod
+    def _ryzom_dans(biblio):
+        ryzom = os.path.join(biblio, "steamapps", "common", "Ryzom")
+        os.makedirs(os.path.join(ryzom, "user"))
+        return ryzom
+
+    def test_bibliotheque_sur_un_autre_disque(self):
+        # Steam dans Program Files, Ryzom dans une autre bibliotheque (D:\SteamLibrary).
+        with tempfile.TemporaryDirectory() as tmp:
+            autre = os.path.join(tmp, "D", "SteamLibrary")
+            self._bibliotheque(tmp, autre)
+            ryzom = self._ryzom_dans(autre)
+            profil = self._profil_appdata(tmp)
+            plateforme, env = self._windows(tmp)
+            with plateforme, env:
+                self.assertEqual([d for _l, d in moteur.profils()], [profil, ryzom])
+
+    def test_chemins_windows_du_vdf(self):
+        # Les \ sont doubles dans le fichier de Steam.
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = self._bibliotheque(tmp, "D:\\\\SteamLibrary", "E:\\\\Jeux\\\\Steam")
+            self.assertEqual(moteur.bibliotheques_steam(steam)[2:],
+                             [os.path.normpath("D:\\SteamLibrary"), os.path.normpath("E:\\Jeux\\Steam")])
+
+    def test_steam_du_registre(self):
+        # Steam installe ailleurs que dans Program Files, retrouve par le registre.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = os.path.join(tmp, "G", "Steam")
+            ryzom = self._ryzom_dans(steam)
+            plateforme, env = self._windows(tmp)
+            with plateforme, env, mock.patch.object(moteur, "_steam_registre", return_value=[steam]):
+                self.assertEqual([d for _l, d in moteur.profils()], [ryzom])
+
+    def test_steam_linux_sans_doublon(self):
+        # ~/.steam/root est un lien vers debian-installation : un seul Ryzom ;
+        # celui du Steam en Flatpak est trouve aussi.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            debian = os.path.join(tmp, "debian-installation")
+            flatpak = os.path.join(tmp, "flatpak", "Steam")
+            ryzom = self._ryzom_dans(debian)
+            ryzom_flatpak = self._ryzom_dans(flatpak)
+            racine = os.path.join(tmp, "root")
+            os.symlink(debian, racine)
+            steams = (os.path.join(tmp, "absent"), racine, debian, flatpak)
+            with mock.patch.object(moteur.sys, "platform", "linux"), \
+                    mock.patch.object(moteur, "STEAM_LINUX", steams):
+                trouves = moteur.ryzom_steam()
+            self.assertEqual(len(trouves), 2)
+            self.assertTrue(os.path.samefile(trouves[0], ryzom))
+            self.assertEqual(trouves[1], ryzom_flatpak)
+
+
 if __name__ == "__main__":
     unittest.main()

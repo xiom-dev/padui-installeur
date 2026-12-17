@@ -16,6 +16,30 @@ site="$HOME/jeu/ryzom/xiom-dev/site-domaine/padui"
 # monte de 1 a chaque publication : 0.8.10-lune, puis 0.8.11-lune...
 # Un numero impose (saut de version) : VERSION=1.0.0-lune packaging/publier.sh
 # Ou prevu d'avance : packaging/version-suivante.txt (1.3.0-lune), lu une fois.
+# Publication interrompue (numero deja pose dans construction.json mais
+# jamais arrive dans le version.json du site, par exemple un echec de la
+# partie Windows) : on la reprend avec le meme numero, sans renumeroter ni
+# toucher aux Nouveautes. Relancer publier.sh suffit donc toujours.
+reprise=$(python3 - "$site" <<'EOF'
+import json, os, sys
+try:
+    with open("paquet/construction.json", encoding="utf-8") as f:
+        c = json.load(f)
+    with open(os.path.join(sys.argv[1], "version.json"), encoding="utf-8") as f:
+        s = json.load(f)
+except (OSError, ValueError, KeyError):
+    sys.exit(0)
+if int(c["versionCode"]) > int(s["versionCode"]):
+    print(c["versionCode"])
+EOF
+)
+
+if [ -n "$reprise" ]; then
+version=$(cat packaging/version.txt)
+code=$reprise
+nom=$(python3 -c "import json; print(json.load(open('paquet/construction.json'))['versionName'])")
+echo "== Reprise de la publication interrompue : $nom (pas de nouveau numero) =="
+else
 version=$(VERSION="${VERSION:-}" python3 - <<'EOF'
 import json, os, re
 with open("packaging/version.txt", encoding="utf-8") as f:
@@ -60,6 +84,7 @@ import json, sys
 with open("paquet/construction.json", "w", encoding="utf-8") as f:
     json.dump({"versionCode": int(sys.argv[1]), "versionName": sys.argv[2]}, f, ensure_ascii=False)
 EOF
+fi
 
 bash packaging/build-linux.sh
 env -u WAYLAND_DISPLAY xvfb-run -a bash packaging/build-windows-wine.sh

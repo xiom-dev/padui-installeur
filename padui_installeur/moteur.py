@@ -156,16 +156,16 @@ def profils():
         for var in ("APPDATA", "LOCALAPPDATA"):
             if os.environ.get(var):
                 racines.append(os.path.join(os.environ[var], "Ryzom"))
-        for prog in ("ProgramFiles(x86)", "ProgramFiles"):
-            if os.environ.get(prog):
-                racines.append(os.path.join(os.environ[prog], "Steam", "steamapps", "common", "Ryzom"))
     else:
         racines.append(os.path.expanduser("~/.local/share/Ryzom"))
-        racines.append(os.path.expanduser("~/.steam/steam/steamapps/common/Ryzom"))
+    racines += ryzom_steam()
     trouves = []
     for racine in racines:
         if not os.path.isdir(racine):
             continue
+        # Ce qui a ete trouve avant cette racine : un profil AppData (Ryztart)
+        # ne doit pas cacher l'installation Steam (cas de Naoloute, 13/11).
+        avant = len(trouves)
         noms = _noms_des_profils(racine)
         for nom in sorted(os.listdir(racine)):
             dossier = os.path.join(racine, nom)
@@ -176,9 +176,84 @@ def profils():
                     or os.path.isdir(os.path.join(dossier, "save"))):
                 trouves.append((f"{noms.get(nom, 'Profil ' + nom)} — {dossier}", dossier))
         # Installation Steam : le dossier user est directement à la racine.
-        if not trouves and os.path.isdir(os.path.join(racine, "user")):
-            trouves.append((f"Ryzom — {racine}", racine))
+        if len(trouves) == avant and os.path.isdir(os.path.join(racine, "user")):
+            trouves.append((f"Ryzom (Steam) — {racine}", racine))
     return trouves
+
+
+# Ou Steam s'installe. Sous Linux, chaque distribution a son habitude :
+# ~/.steam/steam et ~/.steam/root sont des liens (souvent vers l'un des
+# autres), debian-installation est celui du paquet Debian, le dernier celui
+# du Steam en Flatpak.
+STEAM_LINUX = ("~/.steam/steam", "~/.steam/root", "~/.steam/debian-installation", "~/.local/share/Steam",
+               "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+               "~/.var/app/com.valvesoftware.Steam/data/Steam")
+
+
+def _steam_registre():
+    """Les dossiers de Steam notes dans le registre de Windows."""
+    try:
+        import winreg
+    except ImportError:
+        return []
+    dossiers = []
+    for cle, chemin, valeur in ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+                                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+                                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath")):
+        try:
+            with winreg.OpenKey(cle, chemin) as k:
+                dossiers.append(os.path.normpath(winreg.QueryValueEx(k, valeur)[0]))
+        except OSError:
+            pass
+    return dossiers
+
+
+def dossiers_steam():
+    """Les dossiers d'installation de Steam possibles, existants ou non."""
+    if sys.platform.startswith("win"):
+        dossiers = _steam_registre()
+        for prog in ("ProgramFiles(x86)", "ProgramFiles"):
+            if os.environ.get(prog):
+                dossiers.append(os.path.join(os.environ[prog], "Steam"))
+        return dossiers
+    return [os.path.expanduser(d) for d in STEAM_LINUX]
+
+
+def bibliotheques_steam(steam):
+    """Les bibliotheques de jeux d'une installation de Steam : la sienne,
+    puis celles de steamapps/libraryfolders.vdf (D:\\SteamLibrary...)."""
+    biblios = [steam]
+    for sous in ("steamapps", "SteamApps"):
+        try:
+            with open(os.path.join(steam, sous, "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+                texte = f.read()
+        except OSError:
+            continue
+        # "path"  "D:\\SteamLibrary" : les \ y sont doubles.
+        for m in re.finditer(r'"path"\s+"((?:[^"\\]|\\.)*)"', texte):
+            biblios.append(os.path.normpath(m.group(1).replace("\\\\", "\\")))
+        break
+    return biblios
+
+
+def ryzom_steam():
+    """Les dossiers de Ryzom installes par Steam, dans toutes ses
+    bibliotheques, sans doublon (les liens de ~/.steam menent souvent au
+    meme endroit)."""
+    vus, dossiers = set(), []
+    for steam in dossiers_steam():
+        if not os.path.isdir(steam):
+            continue
+        for biblio in bibliotheques_steam(steam):
+            for sous in ("steamapps", "SteamApps"):
+                ryzom = os.path.join(biblio, sous, "common", "Ryzom")
+                if os.path.isdir(ryzom):
+                    reel = os.path.normcase(os.path.realpath(ryzom))
+                    if reel not in vus:
+                        vus.add(reel)
+                        dossiers.append(ryzom)
+                    break
+    return dossiers
 
 
 def _noms_des_profils(racine):
